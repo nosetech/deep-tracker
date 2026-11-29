@@ -2,7 +2,8 @@
 
 `summary.interval`（daily / weekly / monthly）に応じて、直近に完了した暦期間（ローカル時刻の
 0時区切り。週次は月曜始まり）を対象にサマリを生成する。起動は頻繁でよく、同一期間のサマリが
-既にある（失敗・実行中を含む）場合は何もしない。失敗しても自動リトライはせず、次の期間まで待つ。
+成功済み・実行中の場合は何もしない。失敗した場合はその場では再試行せず、次回の起動で再試行する。
+同一期間で `MAX_FAILED_ATTEMPTS` 回連続して失敗したら、それ以降は再試行しない。
 """
 
 import argparse
@@ -12,14 +13,14 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from deep_tracker.ai import AIProvider, create_provider
 from deep_tracker.config import ConfigError, Settings, get_settings
 from deep_tracker.config.models import SummaryInterval
 from deep_tracker.db import Summary, create_db_engine, make_session_factory, upgrade_db
-from deep_tracker.jobs.ai_jobs import STATUS_SUCCEEDED
+from deep_tracker.jobs.ai_jobs import STATUS_FAILED, STATUS_RUNNING, STATUS_SUCCEEDED
 from deep_tracker.jobs.fetch import (
     AlreadyRunningError,
     single_instance,
@@ -69,6 +70,8 @@ def next_summary_run(interval: SummaryInterval, now: datetime) -> datetime:
     return nxt
 
 
+# 同一期間で連続して失敗した場合に、再試行をやめる回数
+MAX_FAILED_ATTEMPTS = 3
 MAX_NOTIFIED_TOPICS = 10
 MAX_TITLE_LENGTH = 80
 
@@ -97,21 +100,44 @@ def run_scheduled_summary(
     now: datetime | None = None,
     notifier: SlackNotifier | None = None,
 ) -> Summary | None:
-    """対象期間のサマリを未生成なら生成する。生成しなかった（済み・記事なし）場合は None。
+    """対象期間のサマリを未生成なら生成する。
+
+    生成しなかった（済み・実行中・失敗上限・記事なし）場合は None。
 
     AI処理が失敗した場合は status=failed のサマリが残り、例外は再送出される。
+    失敗したサマリは次回の呼び出しで再試行し、同一期間で MAX_FAILED_ATTEMPTS 回失敗したら止める。
     """
     now = now or datetime.now().astimezone()
     start, end = summary_period(settings.summary.interval, now)
-    existing = session.scalar(
-        select(Summary.id).where(
-            Summary.period_start == start,
-            Summary.period_end == end,
-        )
-    )
-    if existing is not None:
+    rows = session.execute(
+        select(Summary.status, func.count())
+        .where(Summary.period_start == start, Summary.period_end == end)
+        .group_by(Summary.status)
+    ).all()
+    counts = {status: count for status, count in rows}
+    if counts.get(STATUS_SUCCEEDED):
         logger.info("期間 %s〜%s のサマリは生成済みのためスキップします", start, end)
         return None
+    if counts.get(STATUS_RUNNING):
+        logger.info("期間 %s〜%s のサマリは実行中のためスキップします", start, end)
+        return None
+    failed = counts.get(STATUS_FAILED, 0)
+    if failed >= MAX_FAILED_ATTEMPTS:
+        logger.warning(
+            "期間 %s〜%s のサマリは %d 回失敗したため、再試行せずスキップします",
+            start,
+            end,
+            failed,
+        )
+        return None
+    if failed:
+        logger.info(
+            "期間 %s〜%s のサマリは前回失敗したため再試行します（%d/%d 回失敗済み）",
+            start,
+            end,
+            failed,
+            MAX_FAILED_ATTEMPTS,
+        )
 
     notifier = notifier or SlackNotifier(settings)
     try:

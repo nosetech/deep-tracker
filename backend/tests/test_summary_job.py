@@ -15,7 +15,12 @@ from deep_tracker.db import (
     make_session_factory,
     upgrade_db,
 )
-from deep_tracker.jobs.summary import next_summary_run, run_scheduled_summary, summary_period
+from deep_tracker.jobs.summary import (
+    MAX_FAILED_ATTEMPTS,
+    next_summary_run,
+    run_scheduled_summary,
+    summary_period,
+)
 
 JST = timezone(timedelta(hours=9))
 # 2026-01-14(水) 10:00 JST
@@ -132,16 +137,56 @@ def test_next_period_generates_again(env):
     assert len(session.scalars(select(Summary)).all()) == 1
 
 
-def test_failure_is_recorded_and_not_retried(env):
+def test_failure_is_recorded_and_not_retried_immediately(env):
     session, settings = env
     provider, notifier = MockProvider(fail=True), FakeNotifier()
     with pytest.raises(AIError):
         run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
     assert session.scalars(select(Summary)).one().status == "failed"
     assert notifier.sent == ["サマリの生成に失敗しました"]
-    # 同じ期間では再実行しない
-    assert run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier) is None
+    # その場では再試行しない（1回の実行でAI呼び出しは1回）
     assert provider.calls == 1
+
+
+def test_failed_summary_is_retried_on_next_run(env, caplog):
+    session, settings = env
+    notifier = FakeNotifier()
+    with pytest.raises(AIError):
+        run_scheduled_summary(
+            session, MockProvider(fail=True), settings, now=NOW, notifier=notifier
+        )
+    provider = MockProvider()
+    with caplog.at_level("INFO", logger="deep_tracker.jobs.summary"):
+        result = run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
+    assert result is not None
+    assert result.status == "succeeded"
+    assert provider.calls == 1
+    assert "再試行します" in caplog.text
+    assert "生成済み" not in caplog.text
+
+
+def test_retry_stops_after_max_failed_attempts(env, caplog):
+    session, settings = env
+    provider, notifier = MockProvider(fail=True), FakeNotifier()
+    for _ in range(MAX_FAILED_ATTEMPTS):
+        with pytest.raises(AIError):
+            run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
+    assert provider.calls == MAX_FAILED_ATTEMPTS
+    with caplog.at_level("INFO", logger="deep_tracker.jobs.summary"):
+        assert (
+            run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier) is None
+        )
+    assert provider.calls == MAX_FAILED_ATTEMPTS
+    assert "失敗したため、再試行せずスキップします" in caplog.text
+    assert "生成済み" not in caplog.text
+
+
+def test_succeeded_skip_log_says_generated(env, caplog):
+    session, settings = env
+    run_scheduled_summary(session, MockProvider(), settings, now=NOW, notifier=FakeNotifier())
+    with caplog.at_level("INFO", logger="deep_tracker.jobs.summary"):
+        run_scheduled_summary(session, MockProvider(), settings, now=NOW, notifier=FakeNotifier())
+    assert "生成済みのためスキップします" in caplog.text
 
 
 def test_success_notification_lists_topics(env):
