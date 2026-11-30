@@ -132,5 +132,8 @@ def test_migration_upgrade_and_downgrade(tmp_path):
         assert "article_recommendations" not in inspect(engine).get_table_names()
         with engine.connect() as conn:
             assert conn.execute(text("SELECT title FROM articles")).scalar() == "t"
+        # 取り消し後に再適用できる
+        command.upgrade(cfg, "0007")
+        assert "article_recommendations" in inspect(engine).get_table_names()
     finally:
         engine.dispose()
