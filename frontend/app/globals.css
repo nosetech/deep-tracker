@@ -1935,6 +1935,89 @@ html[data-sidebar="collapsed"] .sidebar:not(.is-peek) .nav-dot {
   color: var(--tx2);
 }
 
+/* 記事詳細の「興味あり／興味なし」 */
+.det-fb {
+  margin-top: 32px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  max-width: 38em;
+  box-sizing: border-box;
+}
+
+.det-fb-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.det-fb-label {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.det-fb-note {
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--tx3);
+  text-wrap: pretty;
+}
+
+.det-fb-group {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.det-fb-btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid var(--line2);
+  background: transparent;
+  color: var(--tx);
+  font-weight: 400;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.det-fb-btn:disabled {
+  cursor: default;
+}
+
+.det-fb-btn.is-dim {
+  opacity: 0.55;
+}
+
+.det-fb-btn.is-on {
+  font-weight: 600;
+}
+
+.det-fb-btn.is-like.is-on {
+  border-color: var(--acLine);
+  background: var(--acSoft);
+  color: var(--ac);
+}
+
+.det-fb-btn.is-dislike.is-on {
+  border-color: var(--tx3);
+  background: var(--surface2);
+}
+
 .det-navwrap {
   margin-top: 40px;
   padding-top: 14px;
@@ -2059,6 +2142,15 @@ html[data-sidebar="collapsed"] .sidebar:not(.is-peek) .nav-dot {
 
   .det-nav-seg {
     width: 100%;
+  }
+
+  .det-fb-group {
+    flex: 1 1 100%;
+  }
+
+  .det-fb-btn {
+    flex: 1 1 0;
+    height: 44px;
   }
 
   .det-back {
