@@ -218,6 +218,38 @@ config/
 
 どちらの親が削除されても関連行のみ連鎖削除される。記事が保存期間で削除されてもサマリ本体は残る（関連行のみ消え、サマリ上の元記事リンクは無効として扱う）。保存期間の起点は取得日時（`fetched_at`）。公開日時だと、フィードに残る古い記事が削除後に再取得されて未読として復活するため。マーク済み（`is_marked`）の記事は削除の対象外で、マークを外すと再び対象になる。削除は定期取得バッチの末尾で実行し、削除件数をログに出す。
 
+**interests**（興味情報。設定ではなくGUIで管理するユーザーのデータ）
+
+| カラム                  | 型         | 説明                                         |
+| ----------------------- | ---------- | -------------------------------------------- |
+| id                      | integer PK |                                              |
+| text                    | text       | 自由記述。前後の空白を除いて保存（改行は保持） |
+| created_at / updated_at | datetime   | 一覧は作成順。updated_at は本文の変更時に更新 |
+
+上限は500文字・50件（`deep_tracker/api/interests.py` の `MAX_LENGTH` / `MAX_COUNT`）。重複は前後・連続する空白（改行を含む）をまとめ、大文字・小文字（全角を含む）を区別せずに比較する（件数が少ないためアプリ側で判定し、DBの一意制約は張らない）。
+
+**article_feedbacks**（記事への「興味あり/なし」。記事1件につき最新の判定1行）
+
+| カラム                  | 型                                  | 説明                                                                 |
+| ----------------------- | ----------------------------------- | -------------------------------------------------------------------- |
+| id                      | integer PK                          |                                                                      |
+| article_id              | integer NULL UNIQUE FK → articles.id | 記事の削除時は NULL になる（ON DELETE SET NULL）。履歴は残す         |
+| value                   | text                                | `interested` / `not_interested`                                      |
+| created_at / updated_at | datetime                            | updated_at は判定日時（反対の判定に変えると更新）                   |
+| article_title           | text                                | 記事タイトルのスナップショット                                       |
+| article_title_ja        | text NULL                           | 日本語訳タイトルのスナップショット（未翻訳は NULL）                  |
+| article_url             | text NULL                           | 記事URLのスナップショット                                            |
+| feed_name               | text                                | フィード名のスナップショット                                         |
+
+記事は保存期間（またはフィードの削除）で消えるが、学習（興味情報とフィードバック履歴をプロンプトに含める）用の履歴は残したいため、`summary_articles` と異なり連鎖削除しない。スナップショットはフィードバックの設定時に最新の記事の内容で更新する。既読/未読・マークとは独立で、フィードバックしても既読にはならない。
+
+API:
+
+- 興味情報: `GET /api/interests`（作成順）、`POST /api/interests`、`PATCH /api/interests/{id}`、`DELETE /api/interests/{id}`。body は `{text}`。失敗時は `detail.code` で原因を区別する（`invalid_text`: 空 422、`text_too_long`: 500文字超 422、`duplicate_interest`: 重複 409、`interest_limit`: 50件超 409、`interest_not_found`: 404）。
+- 記事のフィードバック: `PUT /api/articles/{id}/feedback`（body `{value: "interested" | "not_interested" | null}`。反対の判定は更新、null は取り消し、同じ判定の再指定は何もしない。応答は `{id: 記事ID, feedback}`。存在しない記事は404）。記事詳細 `GET /api/articles/{id}` は現在の `feedback`（`{id, value, created_at, updated_at}` または null）を返す。「同じ判定の再押下で取り消し」はGUIが null を送って実現する。
+- 履歴: `GET /api/feedbacks`（判定日時の新しい順。`value` で絞り込み、`page` / `per_page`（既定10、最大100）。応答は `{items, total, page, per_page, counts: {all, interested, not_interested}}`。`total` は絞り込み後、`counts` は絞り込み前の件数）。`items` の `article_id` が null なら記事は削除済み。`article_title_ja` は記事が残っていれば最新の日本語訳。
+- 履歴からの取り消し: `DELETE /api/feedbacks/{id}`（削除した履歴を返す）。「元に戻す」は、その応答をそのまま `POST /api/feedbacks` に渡して復元する（記事が削除済みなら記事との関連なしで復元。その記事に別のフィードバックがすでにあれば409）。
+
 **ai_jobs**（AIジョブ）
 
 | カラム                                | 型         | 説明                                           |
@@ -259,3 +291,4 @@ config/
 | `summary_articles(article_id)`      | 記事からサマリへの逆引き                                                       |
 | `summaries(period_start)`           | サマリ一覧                                                                     |
 | `ai_jobs(status, created_at)`       | 未処理ジョブの取得                                                             |
+| `article_feedbacks(updated_at)`     | フィードバック履歴の一覧                                                       |
