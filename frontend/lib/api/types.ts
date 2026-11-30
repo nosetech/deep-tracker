@@ -204,3 +204,39 @@ export type SummaryConfig = {
   interval: "daily" | "weekly" | "monthly";
   next_run_at: string;
 };
+
+/** 興味情報（ユーザーのデータ。設定ファイルでは扱わない） */
+export type Interest = {
+  id: number;
+  text: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FeedbackValue = "interested" | "not_interested";
+
+/** フィードバック履歴の1件。タイトル・URL・フィード名はフィードバック時点のスナップショット */
+export type FeedbackItem = {
+  id: number;
+  /** 記事が保存期間などで削除済みなら null */
+  article_id: number | null;
+  value: FeedbackValue;
+  created_at: string;
+  /** 判定日時 */
+  updated_at: string;
+  article_title: string;
+  /** 日本語訳（未翻訳なら null） */
+  article_title_ja: string | null;
+  article_url: string | null;
+  feed_name: string;
+};
+
+export type FeedbackList = {
+  items: FeedbackItem[];
+  /** 絞り込み後の件数 */
+  total: number;
+  page: number;
+  per_page: number;
+  /** 絞り込み前の判定別の件数 */
+  counts: { all: number; interested: number; not_interested: number };
+};

@@ -7,9 +7,13 @@ import type {
   BulkEnabledResult,
   BulkReadResult,
   Feed,
+  FeedbackItem,
+  FeedbackList,
+  FeedbackValue,
   FeedGroup,
   FetchResult,
   GenerationState,
+  Interest,
   MarkState,
   ReadState,
   SummaryConfig,
@@ -160,4 +164,44 @@ export const api = {
     ),
   generateSummary: () =>
     request<GenerationState>("/summaries/generate", { method: "POST" }),
+  listInterests: () => request<Interest[]>("/interests"),
+  createInterest: (text: string) =>
+    request<Interest>("/interests", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  updateInterest: (id: number, text: string) =>
+    request<Interest>(`/interests/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ text }),
+    }),
+  deleteInterest: (id: number) =>
+    request<void>(`/interests/${id}`, { method: "DELETE" }),
+  listFeedbacks: (
+    query: { value?: FeedbackValue; page?: number; per_page?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined) params.set(k, String(v));
+    }
+    const qs = params.toString();
+    return request<FeedbackList>(`/feedbacks${qs ? `?${qs}` : ""}`);
+  },
+  /** 履歴からの取り消し。削除した履歴を返す（restoreFeedback に渡すと元に戻せる） */
+  deleteFeedback: (id: number) =>
+    request<FeedbackItem>(`/feedbacks/${id}`, { method: "DELETE" }),
+  restoreFeedback: (item: FeedbackItem) =>
+    request<FeedbackItem>("/feedbacks", {
+      method: "POST",
+      body: JSON.stringify({
+        article_id: item.article_id,
+        value: item.value,
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+        article_title: item.article_title,
+        article_title_ja: item.article_title_ja,
+        article_url: item.article_url,
+        feed_name: item.feed_name,
+      }),
+    }),
 };
