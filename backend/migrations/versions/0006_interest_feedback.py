@@ -41,6 +41,10 @@ def upgrade() -> None:
             name=op.f("fk_article_feedbacks_article_id_articles"),
             ondelete="SET NULL",
         ),
+        sa.CheckConstraint(
+            "value IN ('interested', 'not_interested')",
+            name=op.f("ck_article_feedbacks_value"),
+        ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_article_feedbacks")),
         sa.UniqueConstraint("article_id", name=op.f("uq_article_feedbacks_article_id")),
     )

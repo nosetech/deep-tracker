@@ -11,7 +11,15 @@ from deep_tracker.ai import AIProvider, AIResult, RateLimitError
 from deep_tracker.api.deps import get_http_client, get_session
 from deep_tracker.config import load_settings
 from deep_tracker.config.models import TranslationSettings
-from deep_tracker.db import AiJob, Article, Feed, create_db_engine, make_session_factory, upgrade_db
+from deep_tracker.db import (
+    AiJob,
+    Article,
+    ArticleFeedback,
+    Feed,
+    create_db_engine,
+    make_session_factory,
+    upgrade_db,
+)
 from deep_tracker.feeds import fetch_and_store, register_feed
 from deep_tracker.jobs.ai_jobs import AIJobRunner, enqueue_job
 from deep_tracker.jobs.fetch import run_fetch
@@ -211,6 +219,26 @@ def test_handler_saves_translation_and_keeps_original(factory):
         assert (a.title_ja, a.content_ja) == ("新機能が利用可能に", "<p>本文</p>")
         assert a.translated_at is not None
         assert a.translation_truncated is False
+
+
+def test_handler_updates_feedback_snapshot(factory):
+    """翻訳したタイトルはフィードバック履歴のスナップショットにも入り、記事の削除後も残る。"""
+    with factory() as s:
+        a = add_article(s, title="New feature", content="<p>Body text</p>")
+        article_id = a.id
+        s.add(
+            ArticleFeedback(
+                article_id=article_id, value="interested", article_title=a.title, feed_name="f"
+            )
+        )
+        s.commit()
+    assert run_job(factory, MockProvider(), article_id).status == "succeeded"
+    with factory() as s:
+        s.delete(s.get(Article, article_id))
+        s.commit()
+        fb = s.scalar(select(ArticleFeedback))
+        assert fb.article_id is None
+        assert fb.article_title_ja == "新機能が利用可能に"
 
 
 def test_handler_truncates_long_content(factory, monkeypatch):

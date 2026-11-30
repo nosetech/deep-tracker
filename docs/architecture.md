@@ -241,14 +241,14 @@ config/
 | article_url             | text NULL                           | 記事URLのスナップショット                                            |
 | feed_name               | text                                | フィード名のスナップショット                                         |
 
-記事は保存期間（またはフィードの削除）で消えるが、学習（興味情報とフィードバック履歴をプロンプトに含める）用の履歴は残したいため、`summary_articles` と異なり連鎖削除しない。スナップショットはフィードバックの設定時に最新の記事の内容で更新する。既読/未読・マークとは独立で、フィードバックしても既読にはならない。
+記事は保存期間（またはフィードの削除）で消えるが、学習（興味情報とフィードバック履歴をプロンプトに含める）用の履歴は残したいため、`summary_articles` と異なり連鎖削除しない。スナップショットはフィードバックの設定時に最新の記事の内容で更新し、日本語訳タイトルは記事の翻訳時にも更新する。`value` は CHECK 制約で2値に限定する。既読/未読・マークとは独立で、フィードバックしても既読にはならない。
 
 API:
 
 - 興味情報: `GET /api/interests`（作成順）、`POST /api/interests`、`PATCH /api/interests/{id}`、`DELETE /api/interests/{id}`。body は `{text}`。失敗時は `detail.code` で原因を区別する（`invalid_text`: 空 422、`text_too_long`: 500文字超 422、`duplicate_interest`: 重複 409、`interest_limit`: 50件超 409、`interest_not_found`: 404）。
-- 記事のフィードバック: `PUT /api/articles/{id}/feedback`（body `{value: "interested" | "not_interested" | null}`。反対の判定は更新、null は取り消し、同じ判定の再指定は何もしない。応答は `{id: 記事ID, feedback}`。存在しない記事は404）。記事詳細 `GET /api/articles/{id}` は現在の `feedback`（`{id, value, created_at, updated_at}` または null）を返す。「同じ判定の再押下で取り消し」はGUIが null を送って実現する。
+- 記事のフィードバック: `PUT /api/articles/{id}/feedback`（body `{value: "interested" | "not_interested" | null}`。反対の判定は更新、null は取り消し、同じ判定の再指定では判定日時を変えない（スナップショットのみ最新化）。応答は `{id: 記事ID, feedback}`。存在しない記事は404）。記事詳細 `GET /api/articles/{id}` は現在の `feedback`（`{id, value, created_at, updated_at}` または null）を返す。「同じ判定の再押下で取り消し」はGUIが null を送って実現する。
 - 履歴: `GET /api/feedbacks`（判定日時の新しい順。`value` で絞り込み、`page` / `per_page`（既定10、最大100）。応答は `{items, total, page, per_page, counts: {all, interested, not_interested}}`。`total` は絞り込み後、`counts` は絞り込み前の件数）。`items` の `article_id` が null なら記事は削除済み。`article_title_ja` は記事が残っていれば最新の日本語訳。
-- 履歴からの取り消し: `DELETE /api/feedbacks/{id}`（削除した履歴を返す）。「元に戻す」は、その応答をそのまま `POST /api/feedbacks` に渡して復元する（記事が削除済みなら記事との関連なしで復元。その記事に別のフィードバックがすでにあれば409）。
+- 履歴からの取り消し: `DELETE /api/feedbacks/{id}`（削除した履歴を返す。`article_title_ja` は一覧と同じく最新の日本語訳）。「元に戻す」は、その応答をそのまま `POST /api/feedbacks` に渡して復元する（記事が削除済みなら記事との関連なしで復元。その記事に別のフィードバックがすでにあれば409）。
 
 **ai_jobs**（AIジョブ）
 

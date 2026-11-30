@@ -113,7 +113,7 @@ def _item(fb: ArticleFeedback, live_title_ja: str | None = None) -> FeedbackItem
 def set_feedback(article_id: int, body: FeedbackUpdate, session: SessionDep) -> FeedbackState:
     """記事のフィードバックを設定する。反対の判定は更新、null は取り消し（行を削除）。
 
-    同じ判定の再指定は何もしない（判定日時も変えない）。
+    同じ判定の再指定では判定日時を変えない（スナップショットのみ最新の記事の内容にそろえる）。
     """
     article = session.get(Article, article_id)
     if article is None:
@@ -186,7 +186,8 @@ def delete_feedback(feedback_id: int, session: SessionDep) -> FeedbackItem:
     fb = session.get(ArticleFeedback, feedback_id)
     if fb is None:
         raise _error(404, ERROR_NOT_FOUND, "フィードバックが見つかりません")
-    item = _item(fb)
+    article = None if fb.article_id is None else session.get(Article, fb.article_id)
+    item = _item(fb, article.title_ja if article else None)
     session.delete(fb)
     session.commit()
     return item

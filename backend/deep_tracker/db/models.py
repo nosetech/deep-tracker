@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -163,7 +164,10 @@ class ArticleFeedback(Base):
     """
 
     __tablename__ = "article_feedbacks"
-    __table_args__ = (Index("ix_article_feedbacks_updated_at", "updated_at"),)
+    __table_args__ = (
+        Index("ix_article_feedbacks_updated_at", "updated_at"),
+        CheckConstraint("value IN ('interested', 'not_interested')", name="value"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     article_id: Mapped[int | None] = mapped_column(

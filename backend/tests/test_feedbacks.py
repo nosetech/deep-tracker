@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 
 from deep_tracker.api.deps import get_session
 from deep_tracker.config import load_settings
@@ -223,6 +224,21 @@ def test_delete_and_restore(client, session, feed):
     assert client.get(f"/api/articles/{a.id}").json()["feedback"]["value"] == "interested"
     # その記事に別のフィードバックがすでにある場合は 409
     assert client.post("/api/feedbacks", json=deleted).status_code == 409
+
+
+def test_delete_returns_latest_translation(client, session, feed):
+    a = add_article(session, feed, 1)
+    put(client, a.id, "interested")
+    a.title_ja = "記事 1"
+    session.commit()
+    fid = client.get("/api/feedbacks").json()["items"][0]["id"]
+    assert client.delete(f"/api/feedbacks/{fid}").json()["article_title_ja"] == "記事 1"
+
+
+def test_invalid_value_is_rejected_by_db(session):
+    session.add(ArticleFeedback(value="like", article_title="t", feed_name="f"))
+    with pytest.raises(IntegrityError):
+        session.commit()
 
 
 def test_restore_for_deleted_article(client, session, feed):
