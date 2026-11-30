@@ -21,6 +21,7 @@ export const SHELL_REFRESH_EVENT = "dt:shell-refresh";
 function activeKey(pathname: string): NavKey {
   if (pathname.startsWith("/articles")) return "articles";
   if (pathname.startsWith("/feeds")) return "feeds";
+  if (pathname.startsWith("/interests")) return "interests";
   return "summary";
 }
 
