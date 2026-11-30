@@ -6,6 +6,7 @@
 - このプロンプト送信後に、設定画面の削除とテーマ切り替えボタンの追加を依頼している（[design-prompt-ui-diff-remove-settings.md](./design-prompt-ui-diff-remove-settings.md)）。**最新のデザインは両方を反映したもの**。
 - 本プロンプトのうち「(5) 設定」画面とテーマ設定は、差分プロンプトで廃止された。
 - 「(6) 興味情報」画面と記事詳細の「興味あり/なし」ボタンは、後から差分プロンプトで追加した（[design-prompt-ui-diff-interest.md](./design-prompt-ui-diff-interest.md)）。
+- 「(7) おすすめ」画面と、記事一覧・記事詳細のスコア表示は、後から差分プロンプトで追加した（[design-prompt-ui-diff-recommend.md](./design-prompt-ui-diff-recommend.md)）。
 
 ---
 
@@ -52,6 +53,8 @@
    - 記事の保存期間(既定: 1年)、サマリの実行周期(既定: 週次)、Slack通知の有効/無効、LAN公開の案内(設定ファイルで変更する旨の説明表示のみ)。
 6. 興味情報 ※差分プロンプトで追加（[design-prompt-ui-diff-interest.md](./design-prompt-ui-diff-interest.md)）
    - 興味情報(キーワード・トピックの自由記述)の一覧・追加・編集・削除と、「興味あり/なし」フィードバック履歴の一覧・取り消し。
+7. おすすめ(ナビは「サマリ」の次) ※差分プロンプトで追加（[design-prompt-ui-diff-recommend.md](./design-prompt-ui-diff-recommend.md)）
+   - 興味情報とフィードバック履歴をもとにAIが採点した記事を、スコアの高い順に一覧する(スコア・理由・期間/フィード/スコア下限の絞り込み・再計算・古いスコアの表示)。記事一覧・記事詳細にもスコアを表示する。
 
 ### 共通のUI状態(すべての画面で設計する)
 
