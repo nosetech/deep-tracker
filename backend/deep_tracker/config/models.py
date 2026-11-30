@@ -104,6 +104,19 @@ class TranslationSettings(_Section):
     max_per_fetch: int = Field(20, ge=1)
 
 
+class RecommendSettings(_Section):
+    # おすすめ（記事のスコアリング）を有効にするか。false なら自動採点しない
+    enabled: bool = True
+    # 採点対象は直近N日に公開された記事
+    window_days: int = Field(14, ge=1)
+    # 1回の取得後に自動採点する件数の上限（新しい順）。既存スコアは自動では上書きしない
+    max_per_fetch: int = Field(50, ge=1)
+    # 1回のAI呼び出しで採点する記事数
+    batch_size: int = Field(10, ge=1, le=50)
+    # おすすめとして表示するスコアの下限（画面のフィルタで変更可）
+    min_score: int = Field(60, ge=0, le=100)
+
+
 class FeedSettings(_Section):
     fetch_interval_minutes: int = Field(60, ge=1)
 
@@ -121,3 +134,4 @@ class Settings(_Section):
     feed: FeedSettings = FeedSettings()
     ai: AISettings = AISettings()
     translation: TranslationSettings = TranslationSettings()
+    recommend: RecommendSettings = RecommendSettings()

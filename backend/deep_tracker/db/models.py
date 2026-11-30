@@ -185,6 +185,36 @@ class ArticleFeedback(Base):
     feed_name: Mapped[str] = mapped_column(String(255))
 
 
+class ArticleRecommendation(Base):
+    """記事のおすすめスコア。記事1件につき最新の採点1行。
+
+    記事から派生するデータなので、記事が保存期間で削除されたら一緒に消す
+    （フィードバックと違いスナップショットは持たない）。
+    """
+
+    __tablename__ = "article_recommendations"
+    __table_args__ = (
+        Index("ix_article_recommendations_scored_at", "scored_at"),
+        CheckConstraint("score >= 0 AND score <= 100", name="score"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(
+        ForeignKey("articles.id", ondelete="CASCADE"), unique=True
+    )
+    # 0〜100 の整数
+    score: Mapped[int] = mapped_column(Integer)
+    # AIが付けた理由（1〜2文）
+    reason: Mapped[str] = mapped_column(Text)
+    scored_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # 採点に使った興味コンテキストの SHA-256（16進64文字）。現在値と異なれば「古い」スコア
+    context_hash: Mapped[str] = mapped_column(String(64))
+
+
+# スコアの高い順に並べるためのインデックス
+Index("ix_article_recommendations_score", ArticleRecommendation.score.desc())
+
+
 class SummaryArticle(Base):
     """サマリと元記事の関連。"""
 
