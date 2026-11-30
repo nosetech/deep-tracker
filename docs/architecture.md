@@ -139,7 +139,7 @@ backend/
   uv.lock
   alembic.ini
   migrations/     # Alembic（env.py / versions/）
-  deep_tracker/   # api / db / feeds / ai / jobs / config
+  deep_tracker/   # api / db / feeds / ai / jobs / config / interest
   tests/
 frontend/
   package.json
@@ -242,6 +242,14 @@ config/
 | feed_name               | text                                | フィード名のスナップショット                                         |
 
 記事は保存期間（またはフィードの削除）で消えるが、学習（興味情報とフィードバック履歴をプロンプトに含める）用の履歴は残したいため、`summary_articles` と異なり連鎖削除しない。スナップショットはフィードバックの設定時に最新の記事の内容で更新し、日本語訳タイトルは記事の翻訳時にも更新する。`value` は CHECK 制約で2値に限定する。既読/未読・マークとは独立で、フィードバックしても既読にはならない。
+
+学習方式（プロンプト組み込み）: モデルの再学習や埋め込みは使わず、興味情報とフィードバック履歴をテキスト化してAIのプロンプトに含める。`deep_tracker/interest/context.py` の `build_interest_context(session)` が、プロンプトに差し込む節（書式は `backend/deep_tracker/interest/prompts/context.md`）を返す。
+
+- 内容は、興味情報の一覧（作成順）と、直近のフィードバックを「興味あり」「興味なし」に分けた記事タイトルとフィード名（各節の中は判定日時の新しい順）。片方しか無い節は「（なし）」と書く。
+- タイトルは記事が残っていて翻訳済みなら最新の日本語訳、無ければスナップショットの日本語訳、それも無ければ原文。スナップショットを使うので、元記事が削除済みの履歴も含まれる。
+- プロンプトの肥大化を防ぐため、上限を定数で設ける（興味情報 `MAX_INTERESTS` 50件・1件 `MAX_INTEREST_CHARS` 500文字、フィードバック `MAX_FEEDBACKS` 100件・行の合計 `MAX_FEEDBACK_CHARS` 8,000文字、タイトルとフィード名は各 `MAX_TITLE_CHARS` 200文字）。上限を超えたフィードバックは古いものから切り捨て、新しいものを優先する。改行を含む連続する空白は1つにまとめる。
+- 興味情報もフィードバックも無い場合は空文字を返し、呼び出し側は節ごと省略する。
+- 現時点ではサマリ生成などには組み込んでいない（レコメンド等での利用は Phase 6 以降）。
 
 API:
 
