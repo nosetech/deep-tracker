@@ -155,6 +155,8 @@ def test_parse_output_ignores_unknown_and_duplicate_ids():
         '{"id": 1, "score": 80, "reason": "r"}',
         '[{"id": 1, "score": "高い", "reason": "r"}]',
         '[{"id": 1, "reason": "r"}]',
+        '[{"id": 1, "score": Infinity, "reason": "r"}]',
+        '[{"id": 1, "score": NaN, "reason": "r"}]',
     ],
 )
 def test_parse_output_invalid(text):

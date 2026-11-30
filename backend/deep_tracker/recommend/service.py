@@ -13,8 +13,9 @@ from importlib import resources
 from string import Template
 from typing import Any
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from deep_tracker.ai import AIError, AIProvider, RateLimitError
@@ -52,7 +53,7 @@ class ScoringFailed(AIError):
 
 class _ScoreItem(BaseModel):
     id: int
-    score: float
+    score: float = Field(allow_inf_nan=False)
     reason: str
 
 
@@ -119,23 +120,34 @@ def parse_score_output(text: str, valid_ids: set[int]) -> dict[int, tuple[int, s
 
 
 def _save_scores(session: Session, scores: dict[int, tuple[int, str]], ctx_hash: str) -> None:
-    """採点結果を upsert してコミットする（既存のスコアは上書き）。"""
-    existing = {
-        r.article_id: r
-        for r in session.scalars(
-            select(ArticleRecommendation).where(ArticleRecommendation.article_id.in_(scores))
-        )
-    }
+    """採点結果を upsert してコミットする（既存のスコアは上書き）。
+
+    同じ記事を複数のジョブが同時に採点しても一意制約違反にならないよう、ON CONFLICT で更新する。
+    """
     now = utcnow()
-    for article_id, (score, reason) in scores.items():
-        row = existing.get(article_id)
-        if row is None:
-            row = ArticleRecommendation(article_id=article_id)
-            session.add(row)
-        row.score = score
-        row.reason = reason
-        row.context_hash = ctx_hash
-        row.scored_at = now
+    stmt = sqlite_insert(ArticleRecommendation).values(
+        [
+            {
+                "article_id": article_id,
+                "score": score,
+                "reason": reason,
+                "context_hash": ctx_hash,
+                "scored_at": now,
+            }
+            for article_id, (score, reason) in scores.items()
+        ]
+    )
+    session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[ArticleRecommendation.article_id],
+            set_={
+                "score": stmt.excluded.score,
+                "reason": stmt.excluded.reason,
+                "context_hash": stmt.excluded.context_hash,
+                "scored_at": stmt.excluded.scored_at,
+            },
+        )
+    )
     session.commit()
 
 
