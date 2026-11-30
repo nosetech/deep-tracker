@@ -138,6 +138,8 @@ function InterestsPage() {
   const [modalBusy, setModalBusy] = useState(false);
 
   const [filter, setFilter] = useState<FbFilter>("all");
+  // 非同期の応答が返ったときに、絞り込みが切り替わっていないかを確かめるための最新値
+  const filterRef = useRef<FbFilter>("all");
   const [moreBusy, setMoreBusy] = useState(false);
   const [undoBusy, setUndoBusy] = useState<number | null>(null);
 
@@ -162,6 +164,7 @@ function InterestsPage() {
       ]);
       setInterests(is);
       setFb(list);
+      filterRef.current = "all";
       setFilter("all");
     } catch (e) {
       setLoadError(e);
@@ -288,9 +291,11 @@ function InterestsPage() {
 
   const changeFilter = async (f: FbFilter) => {
     if (f === filter) return;
+    filterRef.current = f;
     setFilter(f);
     try {
-      setFb(await fetchFeedbacks(f));
+      const list = await fetchFeedbacks(f);
+      if (filterRef.current === f) setFb(list);
     } catch {
       toast("フィードバック履歴を読み込めませんでした", "error");
     }
@@ -302,7 +307,9 @@ function InterestsPage() {
     try {
       // 取り消しで件数がずれていても取りこぼさないよう、表示中の末尾を含むページから取得して重複を除く
       const page = Math.floor(fb.items.length / FB_PAGE) + 1;
-      const next = await fetchFeedbacks(filter, FB_PAGE, page);
+      const f = filterRef.current;
+      const next = await fetchFeedbacks(f, FB_PAGE, page);
+      if (filterRef.current !== f) return;
       setFb((cur) => {
         if (!cur) return next;
         const seen = new Set(cur.items.map((x) => x.id));
@@ -320,8 +327,10 @@ function InterestsPage() {
 
   // 表示中の件数を保ったまま取り直す（元に戻したあとなど）
   const reloadFeedbacks = async (count: number) => {
+    const f = filterRef.current;
     try {
-      setFb(await fetchFeedbacks(filter, Math.max(FB_PAGE, count)));
+      const list = await fetchFeedbacks(f, Math.max(FB_PAGE, count));
+      if (filterRef.current === f) setFb(list);
     } catch {
       toast("フィードバック履歴を読み込めませんでした", "error");
     }
