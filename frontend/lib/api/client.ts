@@ -9,6 +9,7 @@ import type {
   Feed,
   FeedbackItem,
   FeedbackList,
+  FeedbackState,
   FeedbackValue,
   FeedGroup,
   FetchResult,
@@ -146,6 +147,12 @@ export const api = {
     request<MarkState>(`/articles/${id}/mark`, {
       method: "PATCH",
       body: JSON.stringify({ is_marked: isMarked }),
+    }),
+  /** 記事のフィードバックを設定する。null で取り消し */
+  setArticleFeedback: (id: number, value: FeedbackValue | null) =>
+    request<FeedbackState>(`/articles/${id}/feedback`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
     }),
   translateArticle: (id: number) =>
     request<{ job_id: number }>(`/articles/${id}/translate`, {

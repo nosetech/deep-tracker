@@ -118,6 +118,8 @@ export type ArticleDetail = {
   /** 本文が長いため先頭のみ翻訳した */
   translation_truncated: boolean;
   translation_job: TranslationJob | null;
+  /** 興味あり/なしのフィードバック（未設定は null） */
+  feedback: ArticleFeedback | null;
   newer: ArticleNeighbor | null;
   older: ArticleNeighbor | null;
 };
@@ -214,6 +216,21 @@ export type Interest = {
 };
 
 export type FeedbackValue = "interested" | "not_interested";
+
+/** 記事の現在のフィードバック */
+export type ArticleFeedback = {
+  id: number;
+  value: FeedbackValue;
+  created_at: string;
+  /** 判定日時 */
+  updated_at: string;
+};
+
+/** PUT /articles/{id}/feedback の応答 */
+export type FeedbackState = {
+  id: number;
+  feedback: ArticleFeedback | null;
+};
 
 /** フィードバック履歴の1件。タイトル・URL・フィード名はフィードバック時点のスナップショット */
 export type FeedbackItem = {

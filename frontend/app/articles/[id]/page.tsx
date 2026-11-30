@@ -7,6 +7,7 @@ import {
   MOBILE_BACK_SLOT_ID,
   SHELL_REFRESH_EVENT,
 } from "@/components/AppShell";
+import { ArticleFeedbackCard } from "@/components/ArticleFeedback";
 import { BookmarkIcon } from "@/components/BookmarkIcon";
 import { useToast } from "@/components/Toast";
 import {
@@ -387,6 +388,16 @@ export default function ArticleDetailPage() {
         )}
         <PartialTranslationNote tr={tr} />
       </div>
+      <ArticleFeedbackCard
+        key={article.id}
+        articleId={article.id}
+        feedback={article.feedback}
+        onChange={(feedback) =>
+          setArticle((cur) =>
+            cur && cur.id === article.id ? { ...cur, feedback } : cur,
+          )
+        }
+      />
       <div className="det-navwrap">
         <div className="det-nav-head">
           <span className="det-nav-scope">前後の記事</span>
