@@ -7,6 +7,7 @@ from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from deep_tracker.api.deps import get_session
+from deep_tracker.api.feedbacks import Feedback, current_feedback
 from deep_tracker.db import AiJob, Article, Feed
 from deep_tracker.db.models import utcnow
 from deep_tracker.jobs.ai_jobs import is_rate_limited
@@ -144,6 +145,8 @@ class ArticleDetail(BaseModel):
     read_at: datetime | None
     is_marked: bool
     marked_at: datetime | None
+    # 「興味あり/なし」。未設定は None
+    feedback: Feedback | None
     newer: ArticleNeighbor | None
     older: ArticleNeighbor | None
 
@@ -311,6 +314,7 @@ def get_article(article_id: int, session: SessionDep, flt: FilterDep) -> Article
         read_at=article.read_at,
         is_marked=article.is_marked,
         marked_at=article.marked_at,
+        feedback=current_feedback(session, article.id),
         newer=neighbor(newer=True),
         older=neighbor(newer=False),
     )

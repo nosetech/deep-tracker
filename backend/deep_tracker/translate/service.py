@@ -10,13 +10,13 @@ from importlib import resources
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from deep_tracker.ai import AIError, AIProvider
 from deep_tracker.ai.output import strip_code_fence
 from deep_tracker.config.models import TranslationSettings
-from deep_tracker.db import AiJob, Article
+from deep_tracker.db import AiJob, Article, ArticleFeedback
 from deep_tracker.db.models import utcnow
 from deep_tracker.jobs.ai_jobs import (
     STATUS_PENDING,
@@ -92,6 +92,12 @@ def translate_article(session: Session, provider: AIProvider, article: Article) 
     article.content_ja = output["content"] or None
     article.translation_truncated = truncated
     article.translated_at = utcnow()
+    # フィードバック履歴のスナップショットにも反映する（記事が削除された後も訳文で表示するため）
+    session.execute(
+        update(ArticleFeedback)
+        .where(ArticleFeedback.article_id == article.id)
+        .values(article_title_ja=article.title_ja)
+    )
     # language は判定結果のまま残す（手動翻訳した日本語の記事を other に書き換えない）
     session.commit()
 
