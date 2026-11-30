@@ -59,7 +59,7 @@ def add_feedback(
         value=value,
         created_at=at,
         updated_at=at,
-        article_title=title or f"Article {n}",
+        article_title=f"Article {n}" if title is None else title,
         article_title_ja=title_ja,
         article_url=f"https://example.com/{n}",
         feed_name=feed_name,
@@ -116,12 +116,12 @@ def test_includes_feedback_of_deleted_article(session, feed):
     article = Article(feed_id=feed.id, guid="g1", title="Kept in history", url="https://e.com/1")
     session.add(article)
     session.commit()
-    add_feedback(session, 1, "interested", title="Kept in history", article=article)
+    fb_id = add_feedback(session, 1, "interested", title="Kept in history", article=article).id
     session.execute(delete(Article).where(Article.id == article.id))
     session.commit()
     session.expire_all()
 
-    assert session.get(ArticleFeedback, 1).article_id is None
+    assert session.get(ArticleFeedback, fb_id).article_id is None
     ctx = build_interest_context(session)
     assert f"- Kept in history（{FEED_NAME}）" in ctx
 
@@ -133,11 +133,32 @@ def test_prefers_japanese_title(session, feed):
     # 記事が残っていれば最新の日本語訳、削除済みならスナップショットの日本語訳
     add_feedback(session, 1, "interested", title="English", title_ja="古い訳", article=article)
     add_feedback(session, 2, "interested", title="Deleted", title_ja="削除済みの訳")
+    # 記事は残っているが未翻訳なら、スナップショットの日本語訳
+    untranslated = Article(feed_id=feed.id, guid="g3", title="Untranslated")
+    session.add(untranslated)
+    session.commit()
+    add_feedback(
+        session, 3, "interested", title="Untranslated", title_ja="当時の訳", article=untranslated
+    )
 
     ctx = build_interest_context(session)
     assert "- 最新の訳（" in ctx
     assert "- 削除済みの訳（" in ctx
+    assert "- 当時の訳（" in ctx
     assert "English" not in ctx
+    assert "Untranslated" not in ctx
+
+
+def test_empty_title_falls_back_to_url(session):
+    add_feedback(session, 1, "interested", title="")
+    fb = add_feedback(session, 2, "interested", title="  ")
+    fb.article_url = None
+    session.commit()
+    lines = section(build_interest_context(session), "### 「興味あり」").splitlines()
+    assert lines == [
+        f"- （タイトルなし）（{FEED_NAME}）",
+        f"- https://example.com/1（{FEED_NAME}）",
+    ]
 
 
 def test_feedback_count_limit_keeps_newest(session):

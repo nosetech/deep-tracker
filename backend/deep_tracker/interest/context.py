@@ -61,8 +61,15 @@ def _feedback_lines(session: Session) -> tuple[list[str], list[str]]:
     not_interested: list[str] = []
     used = 0
     for fb, live_title_ja in rows:
-        # 記事が残っていて翻訳済みなら最新の日本語訳、無ければスナップショット
-        title = live_title_ja or fb.article_title_ja or fb.article_title
+        # 記事が残っていて翻訳済みなら最新の日本語訳、無ければスナップショット。
+        # フィードにタイトルが無い記事は URL で代用する。フィード名は判定時点のスナップショット
+        title = (
+            live_title_ja
+            or fb.article_title_ja
+            or fb.article_title.strip()
+            or fb.article_url
+            or "（タイトルなし）"
+        )
         line = f"- {_clip(title, MAX_TITLE_CHARS)}（{_clip(fb.feed_name, MAX_TITLE_CHARS)}）"
         used += len(line) + 1
         if used > MAX_FEEDBACK_CHARS:
