@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from deep_tracker.config import ConfigError, Settings, get_settings
 from deep_tracker.db import Feed, create_db_engine, make_session_factory, upgrade_db
 from deep_tracker.db.models import utcnow
-from deep_tracker.feeds import fetch_and_store
+from deep_tracker.feeds import enqueue_scoring, fetch_and_store
 from deep_tracker.jobs.retention import purge_expired_articles
 from deep_tracker.logging_config import configure_logging
 
@@ -72,6 +72,8 @@ def run_fetch(
         )
         if feed.last_fetch_ok is False:
             report.failed.append((feed.url, feed.last_fetch_error or "不明なエラー"))
+    # 採点は全フィード合計で上限件数までにするため、取得の最後に1回だけ投入する
+    enqueue_scoring(session, settings.recommend)
     return report
 
 

@@ -3,6 +3,7 @@ from deep_tracker.feeds.parser import FeedParseError, ParsedEntry, parse_feed, p
 from deep_tracker.feeds.service import (
     change_feed_url,
     describe_error,
+    enqueue_scoring,
     fetch_all_feeds,
     fetch_and_store,
     register_feed,
@@ -15,6 +16,7 @@ __all__ = [
     "FetchStatus",
     "ParsedEntry",
     "describe_error",
+    "enqueue_scoring",
     "fetch_all_feeds",
     "fetch_and_store",
     "fetch_feed",
