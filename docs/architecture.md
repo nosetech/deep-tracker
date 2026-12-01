@@ -275,13 +275,19 @@ API:
 
 - 採点対象は直近 `recommend.window_days` 日（既定14日）に公開された記事。1回のAI呼び出しで `recommend.batch_size` 件（既定10件）ずつ採点する。
 - 自動: 1回の取得処理（定期取得バッチの1回分、またはフィード登録・今すぐ取得の1回分）の後に、未採点の新規記事のみを全フィード合計で新しい順に `recommend.max_per_fetch` 件（既定50件）まで採点する。既存スコアは自動では上書きしない（Claude Code の利用枠を節約するため）。
+  - 実装は `enqueue_new_scoring`（`recommend/service.py`）。対象期間内で `article_recommendations` に行が無い記事を新しい順に選び、`batch_size` 件ずつ `score_articles` ジョブにして投入する。定期取得バッチは全フィードの取得後に1回、フィード登録・URL変更・今すぐ取得はそれぞれの取得後に1回呼ぶ（いずれも未採点の記事をDBから選ぶので、取得で新規保存した記事に限らず取りこぼしを拾う）。
+  - 翻訳との順序: 日本語以外の記事も翻訳の完了を待たず、翻訳済みでなければ原文のまま採点する（翻訳待ちで採点が遅れるのを避ける）。
+  - `recommend.enabled` が false、または興味コンテキストが空（興味情報もフィードバックも無い）なら投入しない。投入に失敗しても記事の取得は成功として扱い、ログに残す（Slack通知はしない）。
 - 手動: 画面の「再計算」で、対象期間の全記事を現在の興味コンテキストで採点し直す（既存行を上書きする）。
+  - 実装は `enqueue_rescore`。期間内の全記事を `batch_size` 件ずつ、入力に `"rescore": true` を付けたジョブとして投入する。待機中・実行中の再計算ジョブがあれば `RescoreAlreadyRunning`（APIでは409）、`enabled` が false なら `RecommendDisabled`。
+  - ジョブの重複防止: 自動・再計算とも、待機中・実行中の `score_articles` ジョブに含まれる記事は投入しない。
 - 古いスコア: 興味情報・フィードバックが変わり、`context_hash` が現在の興味コンテキストのハッシュと異なるスコアは「古い」として画面に表示する（表示はそのまま行い、自動では採点し直さない）。
+  - 判定は `current_context_hash`（現在の興味コンテキスト `build_interest_context` の SHA-256。空なら None）と `stale_score_count`（`context_hash` が異なるスコアの件数）。
 - おすすめとして表示するのは `recommend.min_score`（既定60）以上の記事。画面のフィルタで一時的に変更できる。
 
 採点処理（`deep_tracker/recommend/service.py` の `score_articles`）:
 
-- AIジョブ `score_articles`（入力 `{"article_ids": [...]}`、結果 `{"requested", "found", "scored"}`）で実行する。削除済みの記事は無視し、公開日時の新しい順に `recommend.batch_size` 件ずつAIを呼ぶ。ジョブの投入（自動採点・再計算）は #155 で実装する。
+- AIジョブ `score_articles`（入力 `{"article_ids": [...]}`、結果 `{"requested", "found", "scored"}`）で実行する。削除済みの記事は無視し、公開日時の新しい順に `recommend.batch_size` 件ずつAIを呼ぶ。ジョブの投入（自動採点・再計算）は上記のとおり #155 で実装した。
 - プロンプトは `backend/deep_tracker/recommend/prompts/score.md`。興味コンテキスト（`build_interest_context`）を差し込み、記事のリストは標準入力で渡す。
   - 入力: `[{"id": 1, "title": "...", "feed": "...", "excerpt": "..."}]` のJSON配列。`title` は翻訳済みなら日本語訳、`excerpt` は本文（翻訳済みなら日本語訳）からHTMLタグを除き、空白をまとめた先頭300文字（`MAX_EXCERPT_CHARS`。サマリと同じ方針）。
   - 出力: `[{"id": 1, "score": 0〜100, "reason": "1〜2文の理由"}]` のJSON配列のみ。採点の目安（80以上=強く関連、60台=関連あり、40台=一部関連、39以下=ほとんど関連しない）と、「興味なし」と判定した記事に近いものは低くする旨をプロンプトに書く。

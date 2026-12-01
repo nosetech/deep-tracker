@@ -195,6 +195,7 @@ def create_feed(
             name or None,
             client=client,
             translation=get_settings().translation,
+            recommend=get_settings().recommend,
             group_id=group_id,
         )
     except IntegrityError:
@@ -226,7 +227,12 @@ def update_feed(
             raise _error(409, ERROR_DUPLICATE_URL, "このフィードは既に登録されています")
         try:
             change_feed_url(
-                session, feed, new_url, client=client, translation=get_settings().translation
+                session,
+                feed,
+                new_url,
+                client=client,
+                translation=get_settings().translation,
+                recommend=get_settings().recommend,
             )
         except IntegrityError:
             session.rollback()
@@ -261,6 +267,12 @@ def delete_feed(feed_id: int, session: SessionDep) -> None:
 def fetch_now(feed_id: int, request: Request, session: SessionDep, client: ClientDep) -> FetchOut:
     """有効/無効にかかわらず今すぐ1回取得する。失敗は例外にせず last_fetch_* に反映する。"""
     feed = _get_feed(session, feed_id)
-    added = fetch_and_store(session, feed, client=client, translation=get_settings().translation)
+    added = fetch_and_store(
+        session,
+        feed,
+        client=client,
+        translation=get_settings().translation,
+        recommend=get_settings().recommend,
+    )
     _wake_ai_runner(request)
     return FetchOut(added=added, feed=_feed_out(session, feed))

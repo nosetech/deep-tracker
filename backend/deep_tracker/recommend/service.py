@@ -9,22 +9,23 @@ import json
 import logging
 import re
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from importlib import resources
 from string import Template
 from typing import Any
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from deep_tracker.ai import AIError, AIProvider, RateLimitError
 from deep_tracker.ai.output import strip_code_fence
 from deep_tracker.config.models import RecommendSettings
-from deep_tracker.db import Article, ArticleRecommendation
+from deep_tracker.db import AiJob, Article, ArticleRecommendation
 from deep_tracker.db.models import utcnow
 from deep_tracker.interest import build_interest_context
-from deep_tracker.jobs.ai_jobs import JobHandler
+from deep_tracker.jobs.ai_jobs import STATUS_PENDING, STATUS_RUNNING, JobHandler, enqueue_job
 from deep_tracker.translate.detect import strip_html
 
 logger = logging.getLogger("deep_tracker.recommend")
@@ -226,3 +227,145 @@ def make_score_handler(
             return {"requested": len(article_ids), "found": len(articles), "scored": scored}
 
     return handler
+
+
+# 再計算ジョブの入力に付けるフラグ。実行中の再計算の重複投入を防ぐために使う
+RESCORE_FLAG = "rescore"
+
+
+class RecommendDisabled(Exception):
+    """`recommend.enabled` が false のため、採点の投入はできない。"""
+
+
+class RescoreAlreadyRunning(Exception):
+    """待機中・実行中の再計算ジョブがあるため、再計算を重複して投入できない。"""
+
+
+def current_context_hash(session: Session) -> str | None:
+    """現在の興味コンテキストの SHA-256 を返す。興味情報もフィードバックも無ければ None。"""
+    interest_context = build_interest_context(session)
+    if not interest_context.strip():
+        return None
+    return context_hash(interest_context)
+
+
+def _recency():
+    return func.coalesce(Article.published_at, Article.fetched_at)
+
+
+def _window_start(settings: RecommendSettings, now: datetime | None) -> datetime:
+    return (now or utcnow()) - timedelta(days=settings.window_days)
+
+
+def _active_job_inputs(session: Session) -> list[Any]:
+    return list(
+        session.scalars(
+            select(AiJob.input).where(
+                AiJob.kind == JOB_KIND, AiJob.status.in_((STATUS_PENDING, STATUS_RUNNING))
+            )
+        )
+    )
+
+
+def _active_job_article_ids(session: Session) -> set[int]:
+    """待機中・実行中の採点ジョブに含まれる記事IDを返す。"""
+    ids: set[int] = set()
+    for data in _active_job_inputs(session):
+        if isinstance(data, dict):
+            ids.update(int(i) for i in data.get("article_ids", []))
+    return ids
+
+
+def has_active_rescore(session: Session) -> bool:
+    """待機中・実行中の再計算ジョブがあるか。"""
+    return any(
+        isinstance(data, dict) and data.get(RESCORE_FLAG) for data in _active_job_inputs(session)
+    )
+
+
+def _enqueue_batches(
+    session: Session, article_ids: list[int], batch_size: int, *, rescore: bool
+) -> list[AiJob]:
+    jobs = []
+    for i in range(0, len(article_ids), batch_size):
+        data: dict[str, Any] = {"article_ids": article_ids[i : i + batch_size]}
+        if rescore:
+            data[RESCORE_FLAG] = True
+        jobs.append(enqueue_job(session, JOB_KIND, data))
+    return jobs
+
+
+def enqueue_new_scoring(
+    session: Session, settings: RecommendSettings, *, now: datetime | None = None
+) -> int:
+    """対象期間内の未採点の記事を新しい順に上限件数まで採点ジョブに投入し、投入した記事数を返す。
+
+    待機中・実行中のジョブに含まれる記事は除く。`enabled` が false、または興味コンテキストが
+    空なら何もしない。日本語以外の記事は翻訳の完了を待たず、翻訳済みでなければ原文のまま採点する。
+    """
+    if not settings.enabled or current_context_hash(session) is None:
+        return 0
+    stmt = (
+        select(Article.id)
+        .outerjoin(ArticleRecommendation, ArticleRecommendation.article_id == Article.id)
+        .where(ArticleRecommendation.id.is_(None), _recency() >= _window_start(settings, now))
+        .order_by(_recency().desc(), Article.id.desc())
+    )
+    active = _active_job_article_ids(session)
+    ids: list[int] = []
+    for article_id in session.scalars(stmt):
+        if article_id in active:
+            continue
+        ids.append(article_id)
+        if len(ids) >= settings.max_per_fetch:
+            break
+    _enqueue_batches(session, ids, settings.batch_size, rescore=False)
+    if ids:
+        logger.info("おすすめの採点ジョブを投入しました（記事 %d 件）", len(ids))
+    return len(ids)
+
+
+def enqueue_rescore(
+    session: Session, settings: RecommendSettings, *, now: datetime | None = None
+) -> list[AiJob]:
+    """対象期間の全記事を採点し直すジョブを `batch_size` 件ずつ投入し、投入したジョブを返す。
+
+    `enabled` が false なら RecommendDisabled、待機中・実行中の再計算があれば
+    RescoreAlreadyRunning（APIでは409）。待機中・実行中のジョブに含まれる記事は除く。
+    """
+    if not settings.enabled:
+        raise RecommendDisabled("おすすめが無効です（recommend.enabled）")
+    if has_active_rescore(session):
+        raise RescoreAlreadyRunning("再計算が実行中です")
+    if current_context_hash(session) is None:
+        return []
+    active = _active_job_article_ids(session)
+    stmt = (
+        select(Article.id)
+        .where(_recency() >= _window_start(settings, now))
+        .order_by(_recency().desc(), Article.id.desc())
+    )
+    ids = [i for i in session.scalars(stmt) if i not in active]
+    jobs = _enqueue_batches(session, ids, settings.batch_size, rescore=True)
+    logger.info(
+        "おすすめの再計算ジョブを投入しました（記事 %d 件・ジョブ %d 件）", len(ids), len(jobs)
+    )
+    return jobs
+
+
+def stale_score_count(session: Session) -> int:
+    """採点時の `context_hash` が現在と異なる（古い）スコアの件数を返す。
+
+    興味コンテキストが空なら比較対象が無いため 0。
+    """
+    current = current_context_hash(session)
+    if current is None:
+        return 0
+    return (
+        session.scalar(
+            select(func.count())
+            .select_from(ArticleRecommendation)
+            .where(ArticleRecommendation.context_hash != current)
+        )
+        or 0
+    )

@@ -5,10 +5,11 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from deep_tracker.config.models import TranslationSettings
+from deep_tracker.config.models import RecommendSettings, TranslationSettings
 from deep_tracker.db.models import Article, Feed, utcnow
 from deep_tracker.feeds.fetcher import FetchStatus, fetch_feed
 from deep_tracker.feeds.parser import FeedParseError, ParsedEntry, parse_feed, parse_feed_title
+from deep_tracker.recommend import enqueue_new_scoring
 from deep_tracker.translate import detect_language, enqueue_new_articles
 
 logger = logging.getLogger(__name__)
@@ -20,11 +21,13 @@ def fetch_and_store(
     *,
     client: httpx.Client | None = None,
     translation: TranslationSettings | None = None,
+    recommend: RecommendSettings | None = None,
 ) -> int:
     """1フィードを取得して新規記事のみ保存し、追加件数を返す。
 
     失敗しても例外は送出せず、feed.last_fetch_ok / last_fetch_error に記録する。
     translation を指定すると、日本語以外の新規記事を翻訳ジョブに投入する。
+    recommend を指定すると、未採点の新規記事を採点ジョブに投入する。
     """
     now = utcnow()
     try:
@@ -42,6 +45,7 @@ def fetch_and_store(
         feed.last_fetched_at = now
         session.commit()
         _enqueue_translations(session, new_articles, translation)
+        enqueue_scoring(session, recommend)
         return len(new_articles)
     except Exception as exc:  # noqa: BLE001 - 他フィードの取得を止めないため全て記録する
         session.rollback()
@@ -60,6 +64,7 @@ def register_feed(
     *,
     client: httpx.Client | None = None,
     translation: TranslationSettings | None = None,
+    recommend: RecommendSettings | None = None,
     group_id: int | None = None,
 ) -> Feed:
     """URLを取得・解析できることを確認してから購読を登録し、初回の記事も保存する。
@@ -84,6 +89,7 @@ def register_feed(
     new_articles = _store_entries(session, feed, entries, now)
     session.commit()
     _enqueue_translations(session, new_articles, translation)
+    enqueue_scoring(session, recommend)
     return feed
 
 
@@ -94,6 +100,7 @@ def change_feed_url(
     *,
     client: httpx.Client | None = None,
     translation: TranslationSettings | None = None,
+    recommend: RecommendSettings | None = None,
 ) -> None:
     """URLを取得・解析できることを確認してから付け替え、取得した記事も保存する。
 
@@ -112,6 +119,7 @@ def change_feed_url(
     new_articles = _store_entries(session, feed, entries, now)
     session.commit()
     _enqueue_translations(session, new_articles, translation)
+    enqueue_scoring(session, recommend)
 
 
 def fetch_all_feeds(session: Session, *, client: httpx.Client | None = None) -> dict[int, int]:
@@ -130,6 +138,17 @@ def describe_error(exc: Exception) -> str:
     if isinstance(exc, FeedParseError):
         return str(exc)
     return f"予期しないエラー: {exc}"
+
+
+def enqueue_scoring(session: Session, recommend: RecommendSettings | None) -> None:
+    """未採点の新規記事を採点ジョブに投入する。失敗しても記事の取得は成功として扱う。"""
+    if recommend is None:
+        return
+    try:
+        enqueue_new_scoring(session, recommend)
+    except Exception:  # noqa: BLE001
+        session.rollback()
+        logger.exception("採点ジョブの投入に失敗しました")
 
 
 def _enqueue_translations(
