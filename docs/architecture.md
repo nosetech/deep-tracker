@@ -249,7 +249,7 @@ config/
 - タイトルは記事が残っていて翻訳済みなら最新の日本語訳、無ければスナップショットの日本語訳、それも無ければ原文（空ならURL）。フィード名は判定時点のスナップショット。スナップショットを使うので、元記事が削除済みの履歴も含まれる。
 - プロンプトの肥大化を防ぐため、上限を定数で設ける（興味情報 `MAX_INTERESTS` 50件・1件 `MAX_INTEREST_CHARS` 500文字、フィードバック `MAX_FEEDBACKS` 100件・行の合計 `MAX_FEEDBACK_CHARS` 8,000文字、タイトルとフィード名は各 `MAX_TITLE_CHARS` 200文字）。上限を超えたフィードバックは古いものから切り捨て、新しいものを優先する。改行を含む連続する空白は1つにまとめる。
 - 興味情報もフィードバックも無い場合は空文字を返し、呼び出し側は節ごと省略する。
-- 現時点ではサマリ生成などには組み込んでいない（レコメンド等での利用は Phase 6 以降）。
+- 現時点ではサマリ生成には組み込んでいない。レコメンド（`article_recommendations`）の採点（#154）で使う予定。
 
 API:
 
@@ -257,6 +257,27 @@ API:
 - 記事のフィードバック: `PUT /api/articles/{id}/feedback`（body `{value: "interested" | "not_interested" | null}`。反対の判定は更新、null は取り消し、同じ判定の再指定では判定日時を変えない（スナップショットのみ最新化）。応答は `{id: 記事ID, feedback}`。存在しない記事は404）。記事詳細 `GET /api/articles/{id}` は現在の `feedback`（`{id, value, created_at, updated_at}` または null）を返す。「同じ判定の再押下で取り消し」はGUIが null を送って実現する。
 - 履歴: `GET /api/feedbacks`（判定日時の新しい順。`value` で絞り込み、`page` / `per_page`（既定10、最大100）。応答は `{items, total, page, per_page, counts: {all, interested, not_interested}}`。`total` は絞り込み後、`counts` は絞り込み前の件数）。`items` の `article_id` が null なら記事は削除済み。`article_title_ja` は記事が残っていれば最新の日本語訳。
 - 履歴からの取り消し: `DELETE /api/feedbacks/{id}`（削除した履歴を返す。`article_title_ja` は一覧と同じく最新の日本語訳）。「元に戻す」は、その応答をそのまま `POST /api/feedbacks` に渡して復元する（記事が削除済みなら記事との関連なしで復元。その記事に別のフィードバックがすでにあれば409）。
+
+**article_recommendations**（記事のおすすめスコア。記事1件につき最新の採点1行）
+
+| カラム       | 型                                  | 説明                                                                   |
+| ------------ | ----------------------------------- | ---------------------------------------------------------------------- |
+| id           | integer PK                          |                                                                        |
+| article_id   | integer UNIQUE FK → articles.id     | 記事の削除時に一緒に消える（ON DELETE CASCADE）                        |
+| score        | integer                             | 0〜100（CHECK 制約）                                                   |
+| reason       | text                                | AIが付けた理由（1〜2文）                                               |
+| scored_at    | datetime                            | 採点日時                                                               |
+| context_hash | text                                | 採点に使った興味コンテキスト（`build_interest_context`）の SHA-256（16進64文字） |
+
+スコアは記事から派生するデータなので、`article_feedbacks` と違いスナップショットは持たず、記事が保存期間（またはフィードの削除）で消えたら連鎖削除する。設定は `recommend`（`enabled` / `window_days` / `max_per_fetch` / `batch_size` / `min_score`。既定値は [setup.md](./setup.md)）。
+
+再計算方針（採点処理は #154、自動採点・再計算は #155 で実装）:
+
+- 採点対象は直近 `recommend.window_days` 日（既定14日）に公開された記事。1回のAI呼び出しで `recommend.batch_size` 件（既定10件）ずつ採点する。
+- 自動: 1回の取得処理（定期取得バッチの1回分、またはフィード登録・今すぐ取得の1回分）の後に、未採点の新規記事のみを全フィード合計で新しい順に `recommend.max_per_fetch` 件（既定50件）まで採点する。既存スコアは自動では上書きしない（Claude Code の利用枠を節約するため）。
+- 手動: 画面の「再計算」で、対象期間の全記事を現在の興味コンテキストで採点し直す（既存行を上書きする）。
+- 古いスコア: 興味情報・フィードバックが変わり、`context_hash` が現在の興味コンテキストのハッシュと異なるスコアは「古い」として画面に表示する（表示はそのまま行い、自動では採点し直さない）。
+- おすすめとして表示するのは `recommend.min_score`（既定60）以上の記事。画面のフィルタで一時的に変更できる。
 
 **ai_jobs**（AIジョブ）
 
@@ -300,3 +321,5 @@ API:
 | `summaries(period_start)`           | サマリ一覧                                                                     |
 | `ai_jobs(status, created_at)`       | 未処理ジョブの取得                                                             |
 | `article_feedbacks(updated_at)`     | フィードバック履歴の一覧                                                       |
+| `article_recommendations(score DESC)` | おすすめ（スコアの高い順）の一覧                                             |
+| `article_recommendations(scored_at)` | 採点日時による絞り込み・並び替え                                       |

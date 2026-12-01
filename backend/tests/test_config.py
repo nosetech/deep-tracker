@@ -68,6 +68,35 @@ def test_backup_defaults_and_path_resolution(tmp_path):
     assert s.backup.retention_days == 7
 
 
+def test_recommend_defaults_and_override(tmp_path):
+    r = load_settings(write(tmp_path, "")).recommend
+    assert (r.enabled, r.window_days, r.max_per_fetch, r.batch_size, r.min_score) == (
+        True,
+        14,
+        50,
+        10,
+        60,
+    )
+    assert load_settings(EXAMPLE).recommend == r
+    r = load_settings(
+        write(
+            tmp_path,
+            "recommend: {enabled: false, window_days: 7, max_per_fetch: 20,"
+            " batch_size: 5, min_score: 0}\n",
+        )
+    ).recommend
+    assert (r.enabled, r.window_days, r.max_per_fetch, r.batch_size, r.min_score) == (
+        False,
+        7,
+        20,
+        5,
+        0,
+    )
+    assert (
+        load_settings(write(tmp_path, "recommend: {min_score: 100}\n")).recommend.min_score == 100
+    )
+
+
 def test_empty_file_uses_defaults(tmp_path):
     assert load_settings(write(tmp_path, "")).retention.days == 365
 
@@ -89,6 +118,14 @@ def test_empty_file_uses_defaults(tmp_path):
         ("backup: {retention_days: abc}", "backup.retention_days"),
         ("backup: {dir: ''}", "backup.dir"),
         ("backup: {path: x}", "backup.path"),
+        ("recommend: {window_days: 0}", "recommend.window_days"),
+        ("recommend: {max_per_fetch: 0}", "recommend.max_per_fetch"),
+        ("recommend: {batch_size: 0}", "recommend.batch_size"),
+        ("recommend: {batch_size: 51}", "recommend.batch_size"),
+        ("recommend: {min_score: -1}", "recommend.min_score"),
+        ("recommend: {min_score: 101}", "recommend.min_score"),
+        ("recommend: {enabled: maybe}", "recommend.enabled"),
+        ("recommend: {threshold: 60}", "recommend.threshold"),
     ],
 )
 def test_invalid_values(tmp_path, text, key):
