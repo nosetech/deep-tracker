@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
-export type NavKey = "summary" | "articles" | "feeds" | "interests";
+export type NavKey =
+  "summary" | "recommend" | "articles" | "feeds" | "interests";
 
 export const NAV: {
   key: NavKey;
@@ -9,6 +10,12 @@ export const NAV: {
   mobileLabel: string;
 }[] = [
   { key: "summary", href: "/", label: "サマリ", mobileLabel: "サマリ" },
+  {
+    key: "recommend",
+    href: "/recommend",
+    label: "おすすめ",
+    mobileLabel: "おすすめ",
+  },
   {
     key: "articles",
     href: "/articles",
@@ -44,6 +51,22 @@ export const ICONS: Record<NavKey, (size: number) => ReactNode> = {
     >
       <path d="M6 3h9l4 4v14H6z" />
       <path d="M9.5 11h6M9.5 15h6M9.5 7h3" />
+    </svg>
+  ),
+  recommend: (s) => (
+    <svg
+      width={s}
+      height={s}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3.5l1.8 4.9 4.9 1.8-4.9 1.8L12 16.9l-1.8-4.9-4.9-1.8 4.9-1.8z" />
+      <path d="M18.6 15.6l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" />
     </svg>
   ),
   articles: (s) => (

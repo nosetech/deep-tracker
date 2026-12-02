@@ -73,6 +73,8 @@ export type ArticleListItem = {
   is_marked: boolean;
   language: ArticleLanguage;
   translated_at: string | null;
+  /** おすすめのスコア。未採点は null */
+  recommendation: Recommendation | null;
 };
 
 /** 記事の最新の翻訳ジョブ */
@@ -120,6 +122,8 @@ export type ArticleDetail = {
   translation_job: TranslationJob | null;
   /** 興味あり/なしのフィードバック（未設定は null） */
   feedback: ArticleFeedback | null;
+  /** おすすめのスコア。未採点は null */
+  recommendation: Recommendation | null;
   newer: ArticleNeighbor | null;
   older: ArticleNeighbor | null;
 };
@@ -256,4 +260,65 @@ export type FeedbackList = {
   per_page: number;
   /** 絞り込み前の判定別の件数 */
   counts: { all: number; interested: number; not_interested: number };
+};
+
+/** 記事のおすすめスコア（0〜100）とAIの理由 */
+export type Recommendation = {
+  score: number;
+  reason: string;
+  /** 採点後に興味情報・フィードバックが変わった（古い）スコアか */
+  stale: boolean;
+};
+
+/** おすすめ一覧の1件。ArticleListItem の recommendation の代わりにスコアを直接持つ */
+export type RecommendedArticle = Omit<ArticleListItem, "recommendation"> & {
+  score: number;
+  reason: string;
+  scored_at: string;
+  stale: boolean;
+};
+
+export type RecommendationList = {
+  items: RecommendedArticle[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type RescoreStatus = "none" | "pending" | "running" | "failed";
+
+export type RecommendationStatus = {
+  last_scored_at: string | null;
+  scored_count: number;
+  stale_count: number;
+  rescore_status: RescoreStatus;
+  /** 興味情報またはフィードバックがあるか */
+  has_interest: boolean;
+  enabled: boolean;
+  min_score: number;
+  /** 採点の対象期間（直近N日） */
+  window_days: number;
+  /** 直近の再計算のジョブID（失敗表示を閉じた記録に使う） */
+  rescore_job_id: number | null;
+  /** 直近の再計算で採点の対象にした記事数 */
+  rescore_article_count: number | null;
+  rescore_error: string | null;
+  rescore_rate_limited: boolean;
+  rescore_reset_text: string | null;
+};
+
+export type RecommendationQuery = {
+  unread_only?: boolean;
+  feed_id?: number;
+  group_id?: number;
+  since?: string;
+  min_score?: number;
+  limit?: number;
+  offset?: number;
+};
+
+/** おすすめの並び順（スコアの高い順）での前後の記事 */
+export type RecommendationNeighbors = {
+  higher: ArticleNeighbor | null;
+  lower: ArticleNeighbor | null;
 };
