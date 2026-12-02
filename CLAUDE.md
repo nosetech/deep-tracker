@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## リポジトリの現状
 
-`deep-tracker` は、RSSリーダー + AIによる要約システム。現在フェーズ0（基盤）で、`backend/` と `frontend/` の雛形がある。要件と開発計画は `docs/requirements.md`、技術選定は `docs/architecture.md` を読むこと。
+`deep-tracker` は、RSSリーダー + AIによる要約システム。`backend/`（Python）と `frontend/`（Next.js）があり、フェーズ6（レコメンド）まで実装済み（フェーズ7以降は未着手）。要件と開発計画は `docs/requirements.md`、技術選定は `docs/architecture.md` を読むこと。
 
 ## ビルド・lint・テストのコマンド
 
