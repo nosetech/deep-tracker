@@ -168,6 +168,12 @@ def test_status_empty(client):
         "has_interest": False,
         "enabled": True,
         "min_score": 60,
+        "window_days": 14,
+        "rescore_job_id": None,
+        "rescore_article_count": None,
+        "rescore_error": None,
+        "rescore_rate_limited": False,
+        "rescore_reset_text": None,
     }
 
 
@@ -199,7 +205,72 @@ def test_status_counts_and_rescore_state(client, session, feed):
     assert client.get("/api/recommendations/status").json()["rescore_status"] == "failed"
     job.status = "succeeded"
     session.commit()
-    assert client.get("/api/recommendations/status").json()["rescore_status"] == "none"
+    body = client.get("/api/recommendations/status").json()
+    assert body["rescore_status"] == "none" and body["rescore_job_id"] == job.id
+    assert body["rescore_article_count"] == 1
+
+
+def test_status_rescore_failure_details(client, session, feed):
+    jobs = [
+        AiJob(
+            kind="score_articles",
+            status=status,
+            error=error,
+            input={"article_ids": [n], RESCORE_FLAG: True},
+        )
+        for n, (status, error) in enumerate(
+            [
+                ("failed", "採点に失敗しました"),
+                ("failed", "利用制限に達しました: limit（解除予定: 3pm (Asia/Tokyo)）"),
+                ("succeeded", None),
+            ]
+        )
+    ]
+    session.add_all(jobs)
+    session.commit()
+    body = client.get("/api/recommendations/status").json()
+    assert body["rescore_status"] == "failed"
+    assert body["rescore_job_id"] == jobs[-1].id
+    assert body["rescore_article_count"] == 3
+    # 利用制限の失敗を優先する
+    assert body["rescore_rate_limited"] is True
+    assert body["rescore_reset_text"] == "3pm (Asia/Tokyo)"
+    assert body["rescore_error"].startswith("利用制限に達しました")
+
+    jobs[1].status = "succeeded"
+    session.commit()
+    body = client.get("/api/recommendations/status").json()
+    assert body["rescore_rate_limited"] is False and body["rescore_reset_text"] is None
+    assert body["rescore_error"] == "採点に失敗しました"
+
+
+def test_neighbors_follow_recommendation_order(client, session, feed):
+    a1 = add_article(session, feed, 1, score=90)
+    a2 = add_article(session, feed, 2, score=70)
+    a3 = add_article(session, feed, 3, score=70)  # 同点は新しい順なので a2 より上
+    a4 = add_article(session, feed, 4, score=40)  # 下限（60）未満
+    a5 = add_article(session, feed, 5)  # 未採点
+
+    def nb(article, **params):
+        res = client.get(f"/api/recommendations/{article.id}/neighbors", params=params)
+        assert res.status_code == 200
+        body = res.json()
+        return (
+            body["higher"] and body["higher"]["id"],
+            body["lower"] and body["lower"]["id"],
+        )
+
+    assert nb(a1) == (None, a3.id)
+    assert nb(a3) == (a1.id, a2.id)
+    assert nb(a2) == (a3.id, None)
+    assert nb(a2, min_score=0) == (a3.id, a4.id)
+    assert nb(a4, min_score=0) == (a2.id, None)
+    assert nb(a5) == (None, None)
+    # 絞り込み条件（未読のみ）
+    a3.is_read = True
+    session.commit()
+    assert nb(a1, unread_only=True) == (None, a2.id)
+    assert client.get("/api/recommendations/9999/neighbors").status_code == 404
 
 
 def error_code(res):

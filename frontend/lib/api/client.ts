@@ -17,6 +17,10 @@ import type {
   Interest,
   MarkState,
   ReadState,
+  RecommendationList,
+  RecommendationNeighbors,
+  RecommendationQuery,
+  RecommendationStatus,
   SummaryConfig,
   SummaryDetail,
   SummaryListItem,
@@ -35,6 +39,15 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+function toParams(query: Record<string, unknown>): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== "") params.set(k, String(v));
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -211,4 +224,17 @@ export const api = {
         feed_name: item.feed_name,
       }),
     }),
+  listRecommendations: (query: RecommendationQuery) =>
+    request<RecommendationList>(`/recommendations${toParams(query)}`),
+  getRecommendationStatus: () =>
+    request<RecommendationStatus>("/recommendations/status"),
+  /** 再計算を開始する（バックグラウンドのジョブ）。状態は getRecommendationStatus で確認する */
+  rescoreRecommendations: () =>
+    request<{ job_ids: number[] }>("/recommendations/rescore", {
+      method: "POST",
+    }),
+  getRecommendationNeighbors: (id: number, query: RecommendationQuery) =>
+    request<RecommendationNeighbors>(
+      `/recommendations/${id}/neighbors${toParams(query)}`,
+    ),
 };

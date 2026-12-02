@@ -564,7 +564,7 @@ html[data-sidebar="collapsed"] .sidebar:not(.is-peek) .nav-dot {
     bottom: 0;
     height: calc(58px + var(--safe-bottom));
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     background: var(--surface);
     border-top: 1px solid var(--line);
     padding-bottom: var(--safe-bottom);
@@ -3758,5 +3758,467 @@ span.fb-title {
   .int-add-btn {
     flex: 1 1 100%;
     height: 44px;
+  }
+}
+
+/* ---- おすすめ (#157) ---- */
+/* スコアの段階（80以上=強く関連、60〜79=関連あり、それ未満=関連低め）。
+   古いスコアは破線の枠・白抜き（色だけに頼らず時計アイコンも付ける） */
+.sc-strong {
+  background: var(--ac);
+  color: var(--onAc);
+  border-color: var(--ac);
+}
+
+.sc-mid {
+  background: var(--acSoft);
+  color: var(--ac);
+  border-color: var(--acLine);
+}
+
+.sc-low {
+  background: var(--surface2);
+  color: var(--tx2);
+  border-color: var(--line2);
+}
+
+.sc-strong.is-stale,
+.sc-mid.is-stale {
+  background: var(--surface);
+  color: var(--ac);
+  border-color: var(--ac);
+  border-style: dashed;
+}
+
+.sc-low.is-stale {
+  background: var(--surface);
+  color: var(--tx2);
+  border-color: var(--tx3);
+  border-style: dashed;
+}
+
+.sc-badge-lg {
+  flex: none;
+  position: relative;
+  width: 54px;
+  min-height: 50px;
+  box-sizing: border-box;
+  margin-top: 1px;
+  padding: 5px 2px;
+  border-radius: 9px;
+  border-width: 1.5px;
+  border-style: solid;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.sc-badge-lg.is-stale {
+  border-style: dashed;
+}
+
+.sc-badge-lg-num {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-badge-lg-tier {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.sc-badge-lg-stale {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 17px;
+  height: 17px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line2);
+  color: var(--tx2);
+  display: grid;
+  place-items: center;
+}
+
+.sc-badge-sm {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sc-badge-sm.is-stale {
+  border-style: dashed;
+}
+
+.sc-badge-sm svg + svg {
+  margin-left: 1px;
+}
+
+.sc-badge-md {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 5px;
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.sc-badge-md.is-stale {
+  border-style: dashed;
+}
+
+.sc-badge-md strong {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-badge-md-tier {
+  font-weight: 600;
+}
+
+/* 記事詳細のおすすめカード */
+.det-rec {
+  margin: -12px 0 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  max-width: 38em;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.det-rec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.det-rec-label {
+  font-size: 12px;
+  color: var(--tx3);
+}
+
+.det-rec-reason {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--tx2);
+  text-wrap: pretty;
+}
+
+.det-rec-stale {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--tx3);
+}
+
+/* おすすめ画面 */
+.rec-page {
+  max-width: var(--page-max);
+}
+
+.rec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.rec-head-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rec-desc {
+  margin: 0;
+  max-width: 44em;
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: var(--tx2);
+  text-wrap: pretty;
+}
+
+.rec-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+
+.rec-last {
+  font-size: 12.5px;
+  color: var(--tx3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rec-recalc {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid var(--line2);
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.rec-recalc:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.rec-running {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--tx3);
+}
+
+.rec-err {
+  margin-bottom: 16px;
+}
+
+.rec-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  background: var(--surface2);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--tx2);
+}
+
+.rec-stale svg {
+  flex: none;
+}
+
+.rec-stale-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.rec-stale-text strong {
+  font-weight: 600;
+  color: var(--tx);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-stale-btn {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 4px 2px;
+  color: var(--ac);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rec-empty p {
+  max-width: 30em;
+}
+
+.rec-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.rec-empty-actions .art-empty-btn {
+  margin-top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rec-empty-actions .art-empty-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.rec-empty-sub {
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: var(--ac);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.rec-empty code {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 13px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface2);
+  color: var(--tx);
+}
+
+.rec-hide-read {
+  flex: 1 1 auto;
+}
+
+.rec-select-min {
+  flex: 1 1 130px;
+}
+
+.rec-reason {
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--tx3);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.art-item.is-unread .rec-reason {
+  color: var(--tx2);
+}
+
+.rec-more-btn {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 8px;
+  border: 1px solid var(--line2);
+  background: var(--surface);
+  font-size: 13.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rec-more {
+  padding-top: 18px;
+}
+
+.rec-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rec-skel-filter {
+  height: 34px;
+  width: min(520px, 100%);
+  border-radius: 7px;
+  background: var(--surface2);
+}
+
+.rec-skel-rule {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 0;
+}
+
+.rec-skel-row {
+  display: flex;
+  gap: 14px;
+  padding: 6px 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rec-skel-badge {
+  flex: none;
+  width: 54px;
+  height: 50px;
+  border-radius: 9px;
+  background: var(--surface2);
+}
+
+.rec-skel-lines {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 719px) {
+  .sc-badge-lg {
+    width: 48px;
+    min-height: 46px;
+  }
+
+  .sc-badge-lg-num {
+    font-size: 16px;
+  }
+
+  .rec-skel-badge {
+    width: 48px;
+    height: 46px;
+  }
+
+  .rec-actions {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+
+  .rec-recalc {
+    height: 44px;
+    flex: 1 1 100%;
+  }
+
+  .rec-page .page-title {
+    display: none;
   }
 }
