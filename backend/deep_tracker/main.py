@@ -15,6 +15,7 @@ from deep_tracker.api import (
     feeds,
     health,
     interests,
+    recommendations,
     summaries,
 )
 from deep_tracker.api.deps import _session_factory
@@ -66,6 +67,7 @@ app.include_router(articles.router, prefix="/api")
 app.include_router(summaries.router, prefix="/api")
 app.include_router(interests.router, prefix="/api")
 app.include_router(feedbacks.router, prefix="/api")
+app.include_router(recommendations.router, prefix="/api")
 
 
 def main() -> None:

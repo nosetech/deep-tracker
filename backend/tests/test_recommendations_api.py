@@ -1,0 +1,268 @@
+"""レコメンドAPI（GET /api/recommendations, /status, POST /rescore）と記事APIの recommendation のテスト。"""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from deep_tracker.api import recommendations as api
+from deep_tracker.api.deps import get_session
+from deep_tracker.config import load_settings
+from deep_tracker.config.models import RecommendSettings
+from deep_tracker.db import (
+    AiJob,
+    Article,
+    ArticleRecommendation,
+    Feed,
+    FeedGroup,
+    Interest,
+    create_db_engine,
+    make_session_factory,
+    upgrade_db,
+)
+from deep_tracker.main import app
+from deep_tracker.recommend import RESCORE_FLAG, context_hash, current_context_hash
+
+BASE = datetime(2026, 10, 1, tzinfo=UTC)
+AWS_URL = "https://aws.amazon.com/jp/about-aws/whats-new/recent/feed/"
+
+
+@pytest.fixture
+def session(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"db: {{path: {tmp_path / 'test.db'}}}\n", encoding="utf-8")
+    settings = load_settings(cfg)
+    upgrade_db(settings)
+    engine = create_db_engine(settings.db.path)
+    with make_session_factory(engine)() as s:
+        yield s
+    engine.dispose()
+
+
+@pytest.fixture
+def recommend_settings(monkeypatch):
+    s = load_settings().model_copy(update={"recommend": RecommendSettings(min_score=60)})
+    monkeypatch.setattr(api, "get_settings", lambda: s)
+    return s
+
+
+@pytest.fixture
+def client(session, recommend_settings):
+    app.dependency_overrides[get_session] = lambda: session
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def feed(session):
+    f = Feed(name="AWS What's New", url=AWS_URL)
+    session.add(f)
+    session.commit()
+    return f
+
+
+def add_article(session, feed, n, score=None, ctx="x" * 64, **kw) -> Article:
+    a = Article(
+        feed_id=feed.id,
+        guid=f"g{n}",
+        title=f"Article {n}",
+        url=f"https://example.com/{n}",
+        published_at=BASE + timedelta(hours=n),
+        **kw,
+    )
+    session.add(a)
+    session.flush()
+    if score is not None:
+        session.add(
+            ArticleRecommendation(article_id=a.id, score=score, reason=f"理由{n}", context_hash=ctx)
+        )
+    session.commit()
+    return a
+
+
+def add_interest(session, text="Rust"):
+    session.add(Interest(text=text))
+    session.commit()
+
+
+def ids(res):
+    return [i["id"] for i in res.json()["items"]]
+
+
+def test_list_sorted_by_score_then_recency_and_min_score(client, session, feed):
+    a1 = add_article(session, feed, 1, score=90)
+    a2 = add_article(session, feed, 2, score=90)
+    a3 = add_article(session, feed, 3, score=70)
+    add_article(session, feed, 4, score=30)
+    add_article(session, feed, 5)  # 未採点
+    res = client.get("/api/recommendations")
+    assert res.status_code == 200
+    # 既定の min_score は設定値（60）。同点は新しい順
+    assert ids(res) == [a2.id, a1.id, a3.id]
+    body = res.json()
+    assert body["total"] == 3 and body["limit"] == 20 and body["offset"] == 0
+    first = body["items"][0]
+    assert first["score"] == 90 and first["reason"] == "理由2"
+    assert first["feed_name"] == "AWS What's New" and first["stale"] is False
+    assert "scored_at" in first
+
+    assert ids(client.get("/api/recommendations", params={"min_score": 80})) == [a2.id, a1.id]
+    assert len(ids(client.get("/api/recommendations", params={"min_score": 0}))) == 4
+    assert client.get("/api/recommendations", params={"min_score": 101}).status_code == 422
+
+
+def test_list_pagination(client, session, feed):
+    for n in range(1, 6):
+        add_article(session, feed, n, score=80)
+    res = client.get("/api/recommendations", params={"limit": 2, "offset": 2})
+    assert ids(res) == [3, 2]
+    assert res.json()["total"] == 5
+
+
+def test_list_filters(client, session, feed):
+    other = Feed(name="other", url="https://example.com/o")
+    group = FeedGroup(name="g")
+    session.add_all([other, group])
+    session.flush()
+    other.group_id = group.id
+    session.commit()
+    a1 = add_article(session, feed, 1, score=80)
+    a2 = add_article(session, other, 2, score=80)
+    a3 = add_article(session, feed, 3, score=80, is_read=True)
+
+    assert set(ids(client.get("/api/recommendations", params={"feed_id": other.id}))) == {a2.id}
+    assert set(ids(client.get("/api/recommendations", params={"group_id": group.id}))) == {a2.id}
+    assert set(ids(client.get("/api/recommendations", params={"unread_only": True}))) == {
+        a1.id,
+        a2.id,
+    }
+    res = client.get(
+        "/api/recommendations",
+        params={
+            "since": (BASE + timedelta(hours=2)).isoformat(),
+            "until": (BASE + timedelta(hours=3)).isoformat(),
+        },
+    )
+    assert ids(res) == [a2.id]
+    assert a3.id in ids(client.get("/api/recommendations"))
+
+
+def test_stale_flag(client, session, feed):
+    add_interest(session)
+    current = current_context_hash(session)
+    fresh = add_article(session, feed, 1, score=80, ctx=current)
+    old = add_article(session, feed, 2, score=80, ctx=context_hash("old"))
+    by_id = {i["id"]: i for i in client.get("/api/recommendations").json()["items"]}
+    assert by_id[fresh.id]["stale"] is False
+    assert by_id[old.id]["stale"] is True
+
+
+def test_status_empty(client):
+    res = client.get("/api/recommendations/status")
+    assert res.status_code == 200
+    assert res.json() == {
+        "last_scored_at": None,
+        "scored_count": 0,
+        "stale_count": 0,
+        "rescore_status": "none",
+        "has_interest": False,
+        "enabled": True,
+        "min_score": 60,
+    }
+
+
+def test_status_counts_and_rescore_state(client, session, feed):
+    add_interest(session)
+    current = current_context_hash(session)
+    add_article(session, feed, 1, score=80, ctx=current)
+    add_article(session, feed, 2, score=50, ctx="z" * 64)
+    body = client.get("/api/recommendations/status").json()
+    assert body["scored_count"] == 2 and body["stale_count"] == 1
+    assert body["has_interest"] is True and body["last_scored_at"] is not None
+
+    # 再計算以外のジョブは無関係
+    session.add(AiJob(kind="score_articles", status="running", input={"article_ids": [1]}))
+    session.commit()
+    assert client.get("/api/recommendations/status").json()["rescore_status"] == "none"
+
+    job = AiJob(
+        kind="score_articles", status="pending", input={"article_ids": [1], RESCORE_FLAG: True}
+    )
+    session.add(job)
+    session.commit()
+    assert client.get("/api/recommendations/status").json()["rescore_status"] == "pending"
+    job.status = "running"
+    session.commit()
+    assert client.get("/api/recommendations/status").json()["rescore_status"] == "running"
+    job.status = "failed"
+    session.commit()
+    assert client.get("/api/recommendations/status").json()["rescore_status"] == "failed"
+    job.status = "succeeded"
+    session.commit()
+    assert client.get("/api/recommendations/status").json()["rescore_status"] == "none"
+
+
+def error_code(res):
+    return res.json()["detail"]["code"]
+
+
+def test_rescore_enqueues_jobs(client, session, feed):
+    add_interest(session)
+    now = datetime.now(UTC)
+    a = Article(feed_id=feed.id, guid="r", title="recent", published_at=now)
+    session.add(a)
+    session.commit()
+    res = client.post("/api/recommendations/rescore")
+    assert res.status_code == 202
+    job_ids = res.json()["job_ids"]
+    assert len(job_ids) == 1
+    job = session.get(AiJob, job_ids[0])
+    assert job.input == {"article_ids": [a.id], RESCORE_FLAG: True}
+    assert client.get("/api/recommendations/status").json()["rescore_status"] == "pending"
+
+
+def test_rescore_conflict_when_running(client, session, feed):
+    add_interest(session)
+    session.add(
+        AiJob(
+            kind="score_articles", status="running", input={"article_ids": [1], RESCORE_FLAG: True}
+        )
+    )
+    session.commit()
+    res = client.post("/api/recommendations/rescore")
+    assert res.status_code == 409
+    assert error_code(res) == "rescore_running"
+
+
+def test_rescore_disabled(client, session, monkeypatch, recommend_settings):
+    add_interest(session)
+    disabled = recommend_settings.model_copy(update={"recommend": RecommendSettings(enabled=False)})
+    monkeypatch.setattr(api, "get_settings", lambda: disabled)
+    res = client.post("/api/recommendations/rescore")
+    assert res.status_code == 400
+    assert error_code(res) == "recommend_disabled"
+
+
+def test_rescore_without_interest(client):
+    res = client.post("/api/recommendations/rescore")
+    assert res.status_code == 400
+    assert error_code(res) == "no_interest"
+
+
+def test_articles_include_recommendation(client, session, feed):
+    add_interest(session)
+    current = current_context_hash(session)
+    scored = add_article(session, feed, 1, score=75, ctx=current)
+    stale = add_article(session, feed, 2, score=40, ctx="q" * 64)
+    plain = add_article(session, feed, 3)
+
+    items = {i["id"]: i for i in client.get("/api/articles").json()["items"]}
+    assert items[scored.id]["recommendation"] == {"score": 75, "reason": "理由1", "stale": False}
+    assert items[stale.id]["recommendation"]["stale"] is True
+    assert items[plain.id]["recommendation"] is None
+
+    detail = client.get(f"/api/articles/{scored.id}").json()
+    assert detail["recommendation"] == {"score": 75, "reason": "理由1", "stale": False}
+    assert client.get(f"/api/articles/{plain.id}").json()["recommendation"] is None
+    # 既存フィールドは変わらない
+    assert detail["title"] == "Article 1" and "feedback" in detail and "newer" in detail
