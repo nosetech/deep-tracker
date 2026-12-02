@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 
 from deep_tracker.api.deps import get_session
 from deep_tracker.api.feedbacks import Feedback, current_feedback
-from deep_tracker.db import AiJob, Article, Feed
+from deep_tracker.db import AiJob, Article, ArticleRecommendation, Feed
 from deep_tracker.db.models import utcnow
 from deep_tracker.jobs.ai_jobs import is_rate_limited
+from deep_tracker.recommend import current_context_hash
 from deep_tracker.translate import detect_language, enqueue_translation
 from deep_tracker.translate.service import latest_job
 
@@ -85,7 +86,30 @@ class ArticleFilter:
 FilterDep = Annotated[ArticleFilter, Depends()]
 
 
-class ArticleListItem(BaseModel):
+class Recommendation(BaseModel):
+    """記事のおすすめスコア。未採点の記事では付かない（None）。"""
+
+    score: int
+    reason: str
+    # 採点後に興味情報・フィードバックが変わり、現在の興味と一致しない（古い）スコアか
+    stale: bool
+
+
+def recommendation_of(
+    rec: ArticleRecommendation | None, current_hash: str | None
+) -> Recommendation | None:
+    if rec is None:
+        return None
+    return Recommendation(
+        score=rec.score,
+        reason=rec.reason,
+        stale=current_hash is not None and rec.context_hash != current_hash,
+    )
+
+
+class ArticleSummary(BaseModel):
+    """記事一覧・おすすめ一覧で共通の記事の概要。"""
+
     id: int
     feed_id: int
     feed_name: str
@@ -101,6 +125,11 @@ class ArticleListItem(BaseModel):
     # ja / other。保存時に未判定の記事（翻訳機能の追加前の記事）はその場で判定する
     language: str
     translated_at: datetime | None
+
+
+class ArticleListItem(ArticleSummary):
+    # 未採点は None
+    recommendation: Recommendation | None
 
 
 class ArticleList(BaseModel):
@@ -147,6 +176,8 @@ class ArticleDetail(BaseModel):
     marked_at: datetime | None
     # 「興味あり/なし」。未設定は None
     feedback: Feedback | None
+    # 未採点は None
+    recommendation: Recommendation | None
     newer: ArticleNeighbor | None
     older: ArticleNeighbor | None
 
@@ -215,6 +246,23 @@ def _translation_job(job: AiJob | None) -> TranslationJob | None:
     )
 
 
+def summary_fields(article: Article, feed_name: str) -> dict:
+    return dict(
+        id=article.id,
+        feed_id=article.feed_id,
+        feed_name=feed_name,
+        title=article.title,
+        title_ja=article.title_ja,
+        url=article.url,
+        excerpt=_excerpt(article.content_ja or article.content),
+        published_at=article.published_at,
+        is_read=article.is_read,
+        is_marked=article.is_marked,
+        language=_language(article),
+        translated_at=article.translated_at,
+    )
+
+
 def _get_article(session: Session, article_id: int) -> Article:
     article = session.get(Article, article_id)
     if article is None:
@@ -232,29 +280,20 @@ def list_articles(
     conds = flt.conditions()
     total = session.scalar(select(func.count()).select_from(Article).where(*conds)) or 0
     rows = session.execute(
-        select(Article, Feed.name)
+        select(Article, Feed.name, ArticleRecommendation)
         .join(Feed, Feed.id == Article.feed_id)
+        .outerjoin(ArticleRecommendation, ArticleRecommendation.article_id == Article.id)
         .where(*conds)
         .order_by(SORT_KEY.desc(), Article.id.desc())
         .limit(per_page)
         .offset((page - 1) * per_page)
     ).all()
+    current_hash = current_context_hash(session) if any(r for _, _, r in rows) else None
     items = [
         ArticleListItem(
-            id=a.id,
-            feed_id=a.feed_id,
-            feed_name=feed_name,
-            title=a.title,
-            title_ja=a.title_ja,
-            url=a.url,
-            excerpt=_excerpt(a.content_ja or a.content),
-            published_at=a.published_at,
-            is_read=a.is_read,
-            is_marked=a.is_marked,
-            language=_language(a),
-            translated_at=a.translated_at,
+            **summary_fields(a, feed_name), recommendation=recommendation_of(rec, current_hash)
         )
-        for a, feed_name in rows
+        for a, feed_name, rec in rows
     ]
     return ArticleList(items=items, total=total, page=page, per_page=per_page)
 
@@ -279,6 +318,9 @@ def get_article(article_id: int, session: SessionDep, flt: FilterDep) -> Article
     assert feed is not None
     key = article.published_at or article.fetched_at
     conds = flt.conditions()
+    rec = session.scalar(
+        select(ArticleRecommendation).where(ArticleRecommendation.article_id == article.id)
+    )
 
     def neighbor(newer: bool) -> ArticleNeighbor | None:
         if newer:
@@ -315,6 +357,9 @@ def get_article(article_id: int, session: SessionDep, flt: FilterDep) -> Article
         is_marked=article.is_marked,
         marked_at=article.marked_at,
         feedback=current_feedback(session, article.id),
+        recommendation=recommendation_of(
+            rec, current_context_hash(session) if rec is not None else None
+        ),
         newer=neighbor(newer=True),
         older=neighbor(newer=False),
     )
