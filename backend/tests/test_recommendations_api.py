@@ -1,4 +1,4 @@
-"""レコメンドAPI（GET /api/recommendations, /status, POST /rescore）と記事APIの recommendation のテスト。"""
+"""レコメンドAPIと、記事APIの recommendation のテスト。"""
 
 from datetime import UTC, datetime, timedelta
 
