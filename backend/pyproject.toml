@@ -1,6 +1,6 @@
 [project]
 name = "deep-tracker"
-version = "0.3.1"
+version = "1.0.0"
 description = "Deep Tracker バックエンド: RSS取得・AI要約API"
 requires-python = ">=3.11"
 dependencies = [
@@ -48,3 +48,5 @@ select = ["E", "F", "I", "UP"]
 [tool.setuptools.package-data]
 "deep_tracker.summary" = ["prompts/*.md"]
 "deep_tracker.translate" = ["prompts/*.md"]
+"deep_tracker.interest" = ["prompts/*.md"]
+"deep_tracker.recommend" = ["prompts/*.md"]

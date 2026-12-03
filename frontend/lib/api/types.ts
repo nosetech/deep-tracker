@@ -73,6 +73,8 @@ export type ArticleListItem = {
   is_marked: boolean;
   language: ArticleLanguage;
   translated_at: string | null;
+  /** おすすめのスコア。未採点は null */
+  recommendation: Recommendation | null;
 };
 
 /** 記事の最新の翻訳ジョブ */
@@ -118,6 +120,10 @@ export type ArticleDetail = {
   /** 本文が長いため先頭のみ翻訳した */
   translation_truncated: boolean;
   translation_job: TranslationJob | null;
+  /** 興味あり/なしのフィードバック（未設定は null） */
+  feedback: ArticleFeedback | null;
+  /** おすすめのスコア。未採点は null */
+  recommendation: Recommendation | null;
   newer: ArticleNeighbor | null;
   older: ArticleNeighbor | null;
 };
@@ -203,4 +209,116 @@ export type AppConfig = {
 export type SummaryConfig = {
   interval: "daily" | "weekly" | "monthly";
   next_run_at: string;
+};
+
+/** 興味情報（ユーザーのデータ。設定ファイルでは扱わない） */
+export type Interest = {
+  id: number;
+  text: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type FeedbackValue = "interested" | "not_interested";
+
+/** 記事の現在のフィードバック */
+export type ArticleFeedback = {
+  id: number;
+  value: FeedbackValue;
+  created_at: string;
+  /** 判定日時 */
+  updated_at: string;
+};
+
+/** PUT /articles/{id}/feedback の応答 */
+export type FeedbackState = {
+  id: number;
+  feedback: ArticleFeedback | null;
+};
+
+/** フィードバック履歴の1件。タイトル・URL・フィード名はフィードバック時点のスナップショット */
+export type FeedbackItem = {
+  id: number;
+  /** 記事が保存期間などで削除済みなら null */
+  article_id: number | null;
+  value: FeedbackValue;
+  created_at: string;
+  /** 判定日時 */
+  updated_at: string;
+  article_title: string;
+  /** 日本語訳（未翻訳なら null） */
+  article_title_ja: string | null;
+  article_url: string | null;
+  feed_name: string;
+};
+
+export type FeedbackList = {
+  items: FeedbackItem[];
+  /** 絞り込み後の件数 */
+  total: number;
+  page: number;
+  per_page: number;
+  /** 絞り込み前の判定別の件数 */
+  counts: { all: number; interested: number; not_interested: number };
+};
+
+/** 記事のおすすめスコア（0〜100）とAIの理由 */
+export type Recommendation = {
+  score: number;
+  reason: string;
+  /** 採点後に興味情報・フィードバックが変わった（古い）スコアか */
+  stale: boolean;
+};
+
+/** おすすめ一覧の1件。ArticleListItem の recommendation の代わりにスコアを直接持つ */
+export type RecommendedArticle = Omit<ArticleListItem, "recommendation"> & {
+  score: number;
+  reason: string;
+  scored_at: string;
+  stale: boolean;
+};
+
+export type RecommendationList = {
+  items: RecommendedArticle[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type RescoreStatus = "none" | "pending" | "running" | "failed";
+
+export type RecommendationStatus = {
+  last_scored_at: string | null;
+  scored_count: number;
+  stale_count: number;
+  rescore_status: RescoreStatus;
+  /** 興味情報またはフィードバックがあるか */
+  has_interest: boolean;
+  enabled: boolean;
+  min_score: number;
+  /** 採点の対象期間（直近N日） */
+  window_days: number;
+  /** 直近の再計算のジョブID（失敗表示を閉じた記録に使う） */
+  rescore_job_id: number | null;
+  /** 直近の再計算で採点の対象にした記事数 */
+  rescore_article_count: number | null;
+  rescore_error: string | null;
+  rescore_rate_limited: boolean;
+  rescore_reset_text: string | null;
+};
+
+export type RecommendationQuery = {
+  unread_only?: boolean;
+  feed_id?: number;
+  group_id?: number;
+  since?: string;
+  min_score?: number;
+  limit?: number;
+  offset?: number;
+};
+
+/** おすすめの並び順（スコアの高い順）での前後の記事 */
+export type RecommendationNeighbors = {
+  higher: ArticleNeighbor | null;
+  lower: ArticleNeighbor | null;
 };

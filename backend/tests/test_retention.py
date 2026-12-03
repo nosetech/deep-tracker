@@ -5,7 +5,13 @@ from sqlalchemy import func, select
 
 from deep_tracker.config import load_settings
 from deep_tracker.db import Article, Feed, create_db_engine, make_session_factory, upgrade_db
-from deep_tracker.db.models import Summary, SummaryArticle, utcnow
+from deep_tracker.db.models import (
+    ArticleFeedback,
+    ArticleRecommendation,
+    Summary,
+    SummaryArticle,
+    utcnow,
+)
 from deep_tracker.jobs.retention import purge_expired_articles
 
 
@@ -99,3 +105,45 @@ def test_unmarked_article_is_purged_again(session, feed):
     session.commit()
     assert purge_expired_articles(session, 365, now=now) == 1
     assert count(session) == 0
+
+
+def test_feedback_history_kept(session, feed):
+    """記事が保存期間で削除されても、フィードバック履歴はスナップショット付きで残る。"""
+    now = utcnow()
+    a = add_article(session, feed, "old", now - timedelta(days=400))
+    session.add(
+        ArticleFeedback(
+            article_id=a.id,
+            value="interested",
+            article_title="old",
+            article_url="https://example.com/old",
+            feed_name="f",
+        )
+    )
+    session.commit()
+    assert purge_expired_articles(session, 365, now=now) == 1
+    session.expire_all()
+    fb = session.scalar(select(ArticleFeedback))
+    assert fb is not None
+    assert fb.article_id is None
+    assert (fb.value, fb.article_title, fb.article_url, fb.feed_name) == (
+        "interested",
+        "old",
+        "https://example.com/old",
+        "f",
+    )
+
+
+def test_recommendation_deleted_with_article(session, feed):
+    """スコアは記事からの派生データなので、記事の削除と一緒に消える。"""
+    now = utcnow()
+    old = add_article(session, feed, "old", now - timedelta(days=400))
+    new = add_article(session, feed, "new", now - timedelta(days=10))
+    for a in (old, new):
+        session.add(
+            ArticleRecommendation(article_id=a.id, score=80, reason="r", context_hash="0" * 64)
+        )
+    session.commit()
+    assert purge_expired_articles(session, 365, now=now) == 1
+    session.expire_all()
+    assert session.scalars(select(ArticleRecommendation.article_id)).all() == [new.id]

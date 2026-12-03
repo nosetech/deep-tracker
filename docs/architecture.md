@@ -139,7 +139,7 @@ backend/
   uv.lock
   alembic.ini
   migrations/     # Alembic（env.py / versions/）
-  deep_tracker/   # api / db / feeds / ai / jobs / config
+  deep_tracker/   # api / db / feeds / ai / jobs / config / interest
   tests/
 frontend/
   package.json
@@ -218,12 +218,90 @@ config/
 
 どちらの親が削除されても関連行のみ連鎖削除される。記事が保存期間で削除されてもサマリ本体は残る（関連行のみ消え、サマリ上の元記事リンクは無効として扱う）。保存期間の起点は取得日時（`fetched_at`）。公開日時だと、フィードに残る古い記事が削除後に再取得されて未読として復活するため。マーク済み（`is_marked`）の記事は削除の対象外で、マークを外すと再び対象になる。削除は定期取得バッチの末尾で実行し、削除件数をログに出す。
 
+**interests**（興味情報。設定ではなくGUIで管理するユーザーのデータ）
+
+| カラム                  | 型         | 説明                                         |
+| ----------------------- | ---------- | -------------------------------------------- |
+| id                      | integer PK |                                              |
+| text                    | text       | 自由記述。前後の空白を除いて保存（改行は保持） |
+| created_at / updated_at | datetime   | 一覧は作成順。updated_at は本文の変更時に更新 |
+
+上限は500文字・50件（`deep_tracker/api/interests.py` の `MAX_LENGTH` / `MAX_COUNT`）。重複は前後・連続する空白（改行を含む）をまとめ、大文字・小文字（全角を含む）を区別せずに比較する（件数が少ないためアプリ側で判定し、DBの一意制約は張らない）。
+
+**article_feedbacks**（記事への「興味あり/なし」。記事1件につき最新の判定1行）
+
+| カラム                  | 型                                  | 説明                                                                 |
+| ----------------------- | ----------------------------------- | -------------------------------------------------------------------- |
+| id                      | integer PK                          |                                                                      |
+| article_id              | integer NULL UNIQUE FK → articles.id | 記事の削除時は NULL になる（ON DELETE SET NULL）。履歴は残す         |
+| value                   | text                                | `interested` / `not_interested`                                      |
+| created_at / updated_at | datetime                            | updated_at は判定日時（反対の判定に変えると更新）                   |
+| article_title           | text                                | 記事タイトルのスナップショット                                       |
+| article_title_ja        | text NULL                           | 日本語訳タイトルのスナップショット（未翻訳は NULL）                  |
+| article_url             | text NULL                           | 記事URLのスナップショット                                            |
+| feed_name               | text                                | フィード名のスナップショット                                         |
+
+記事は保存期間（またはフィードの削除）で消えるが、学習（興味情報とフィードバック履歴をプロンプトに含める）用の履歴は残したいため、`summary_articles` と異なり連鎖削除しない。スナップショットはフィードバックの設定時に最新の記事の内容で更新し、日本語訳タイトルは記事の翻訳時にも更新する。`value` は CHECK 制約で2値に限定する。既読/未読・マークとは独立で、フィードバックしても既読にはならない。
+
+学習方式（プロンプト組み込み）: モデルの再学習や埋め込みは使わず、興味情報とフィードバック履歴をテキスト化してAIのプロンプトに含める。`deep_tracker/interest/context.py` の `build_interest_context(session)` が、プロンプトに差し込む節（書式は `backend/deep_tracker/interest/prompts/context.md`）を返す。
+
+- 内容は、興味情報の一覧（作成順）と、直近のフィードバックを「興味あり」「興味なし」に分けた記事タイトルとフィード名（各節の中は判定日時の新しい順）。片方しか無い節は「（なし）」と書く。
+- タイトルは記事が残っていて翻訳済みなら最新の日本語訳、無ければスナップショットの日本語訳、それも無ければ原文（空ならURL）。フィード名は判定時点のスナップショット。スナップショットを使うので、元記事が削除済みの履歴も含まれる。
+- プロンプトの肥大化を防ぐため、上限を定数で設ける（興味情報 `MAX_INTERESTS` 50件・1件 `MAX_INTEREST_CHARS` 500文字、フィードバック `MAX_FEEDBACKS` 100件・行の合計 `MAX_FEEDBACK_CHARS` 8,000文字、タイトルとフィード名は各 `MAX_TITLE_CHARS` 200文字）。上限を超えたフィードバックは古いものから切り捨て、新しいものを優先する。改行を含む連続する空白は1つにまとめる。
+- 興味情報もフィードバックも無い場合は空文字を返し、呼び出し側は節ごと省略する。
+- サマリ生成には組み込んでいない。レコメンド（`article_recommendations`）の採点で使う。
+
+API:
+
+- 興味情報: `GET /api/interests`（作成順）、`POST /api/interests`、`PATCH /api/interests/{id}`、`DELETE /api/interests/{id}`。body は `{text}`。失敗時は `detail.code` で原因を区別する（`invalid_text`: 空 422、`text_too_long`: 500文字超 422、`duplicate_interest`: 重複 409、`interest_limit`: 50件超 409、`interest_not_found`: 404）。
+- 記事のフィードバック: `PUT /api/articles/{id}/feedback`（body `{value: "interested" | "not_interested" | null}`。反対の判定は更新、null は取り消し、同じ判定の再指定では判定日時を変えない（スナップショットのみ最新化）。応答は `{id: 記事ID, feedback}`。存在しない記事は404）。記事詳細 `GET /api/articles/{id}` は現在の `feedback`（`{id, value, created_at, updated_at}` または null）を返す。「同じ判定の再押下で取り消し」はGUIが null を送って実現する。
+- 履歴: `GET /api/feedbacks`（判定日時の新しい順。`value` で絞り込み、`page` / `per_page`（既定10、最大100）。応答は `{items, total, page, per_page, counts: {all, interested, not_interested}}`。`total` は絞り込み後、`counts` は絞り込み前の件数）。`items` の `article_id` が null なら記事は削除済み。`article_title_ja` は記事が残っていれば最新の日本語訳。
+- 履歴からの取り消し: `DELETE /api/feedbacks/{id}`（削除した履歴を返す。`article_title_ja` は一覧と同じく最新の日本語訳）。「元に戻す」は、その応答をそのまま `POST /api/feedbacks` に渡して復元する（記事が削除済みなら記事との関連なしで復元。その記事に別のフィードバックがすでにあれば409）。
+
+**article_recommendations**（記事のおすすめスコア。記事1件につき最新の採点1行）
+
+| カラム       | 型                                  | 説明                                                                   |
+| ------------ | ----------------------------------- | ---------------------------------------------------------------------- |
+| id           | integer PK                          |                                                                        |
+| article_id   | integer UNIQUE FK → articles.id     | 記事の削除時に一緒に消える（ON DELETE CASCADE）                        |
+| score        | integer                             | 0〜100（CHECK 制約）                                                   |
+| reason       | text                                | AIが付けた理由（1〜2文）                                               |
+| scored_at    | datetime                            | 採点日時                                                               |
+| context_hash | text                                | 採点に使った興味コンテキスト（`build_interest_context`）の SHA-256（16進64文字） |
+
+スコアは記事から派生するデータなので、`article_feedbacks` と違いスナップショットは持たず、記事が保存期間（またはフィードの削除）で消えたら連鎖削除する。設定は `recommend`（`enabled` / `window_days` / `max_per_fetch` / `batch_size` / `min_score`。既定値は [setup.md](./setup.md)）。
+
+再計算方針:
+
+- 採点対象は直近 `recommend.window_days` 日（既定14日）に公開された記事。1回のAI呼び出しで `recommend.batch_size` 件（既定10件）ずつ採点する。
+- 自動: 1回の取得処理（定期取得バッチの1回分、またはフィード登録・今すぐ取得の1回分）の後に、未採点の新規記事のみを全フィード合計で新しい順に `recommend.max_per_fetch` 件（既定50件）まで採点する。既存スコアは自動では上書きしない（Claude Code の利用枠を節約するため）。
+  - 実装は `enqueue_new_scoring`（`recommend/service.py`）。対象期間内で `article_recommendations` に行が無い記事を新しい順に選び、`batch_size` 件ずつ `score_articles` ジョブにして投入する。定期取得バッチは全フィードの取得後に1回、フィード登録・URL変更・今すぐ取得はそれぞれの取得後に1回呼ぶ（いずれも未採点の記事をDBから選ぶので、取得で新規保存した記事に限らず取りこぼしを拾う）。
+  - 翻訳との順序: 日本語以外の記事も翻訳の完了を待たず、翻訳済みでなければ原文のまま採点する（翻訳待ちで採点が遅れるのを避ける）。
+  - `recommend.enabled` が false、または興味コンテキストが空（興味情報もフィードバックも無い）なら投入しない。投入に失敗しても記事の取得は成功として扱い、ログに残す（Slack通知はしない）。
+- 手動: 画面の「再計算」で、対象期間の全記事を現在の興味コンテキストで採点し直す（既存行を上書きする）。
+  - 実装は `enqueue_rescore`。期間内の全記事を `batch_size` 件ずつ、入力に `"rescore": true` を付けたジョブとして投入する。待機中・実行中の再計算ジョブがあれば `RescoreAlreadyRunning`（APIでは409）、`enabled` が false なら `RecommendDisabled`。
+  - ジョブの重複防止: 自動・再計算とも、待機中・実行中の `score_articles` ジョブに含まれる記事は投入しない。
+- 古いスコア: 興味情報・フィードバックが変わり、`context_hash` が現在の興味コンテキストのハッシュと異なるスコアは「古い」として画面に表示する（表示はそのまま行い、自動では採点し直さない）。
+  - 判定は `current_context_hash`（現在の興味コンテキスト `build_interest_context` の SHA-256。空なら None）と `stale_score_count`（`context_hash` が異なるスコアの件数）。
+- おすすめとして表示するのは `recommend.min_score`（既定60）以上の記事。画面のフィルタで一時的に変更できる。
+
+採点処理（`deep_tracker/recommend/service.py` の `score_articles`）:
+
+- AIジョブ `score_articles`（入力 `{"article_ids": [...]}`、結果 `{"requested", "found", "scored"}`）で実行する。削除済みの記事は無視し、公開日時の新しい順に `recommend.batch_size` 件ずつAIを呼ぶ。ジョブの投入（自動採点・再計算）は上記のとおり #155 で実装した。
+- プロンプトは `backend/deep_tracker/recommend/prompts/score.md`。興味コンテキスト（`build_interest_context`）を差し込み、記事のリストは標準入力で渡す。
+  - 入力: `[{"id": 1, "title": "...", "feed": "...", "excerpt": "..."}]` のJSON配列。`title` は翻訳済みなら日本語訳、`excerpt` は本文（翻訳済みなら日本語訳）からHTMLタグを除き、空白をまとめた先頭300文字（`MAX_EXCERPT_CHARS`。サマリと同じ方針）。
+  - 出力: `[{"id": 1, "score": 0〜100, "reason": "1〜2文の理由"}]` のJSON配列のみ。採点の目安（80以上=強く関連、60台=関連あり、40台=一部関連、39以下=ほとんど関連しない）と、「興味なし」と判定した記事に近いものは低くする旨をプロンプトに書く。
+- 出力の検証: コードブロックは外す。JSON配列として不正なら、そのバッチは失敗（`InvalidRecommendOutput`）。範囲外のスコアは 0〜100 に丸め（小数は四捨五入）、入力に無いIDは無視し、重複したIDは先のものを使う。出力に無い記事は未採点のまま残す。理由は空白をまとめ、500文字を超えたら切り詰める。
+- 保存: バッチごとに `article_recommendations` へ upsert（既存行は上書き）してコミットし、`context_hash`（興味コンテキストの SHA-256）と `scored_at` を記録する。
+- 失敗時: 失敗したバッチは飛ばして残りのバッチを処理し、最後にジョブを失敗（「N バッチ中 M バッチの採点に失敗しました（K 件は保存済み）」）とする。成功したバッチの結果は残る。利用制限に達した場合は残りのバッチを処理せずに失敗とする（待機中のジョブの扱いは他のAIジョブと同じ）。
+- 興味情報もフィードバックも無い（興味コンテキストが空）場合は、判断材料が無いためAIを呼ばずに 0 件で終える。
+
 **ai_jobs**（AIジョブ）
 
 | カラム                                | 型         | 説明                                           |
 | ------------------------------------- | ---------- | ---------------------------------------------- |
 | id                                    | integer PK |                                                |
-| kind                                  | text       | ジョブ種別（`summary` / `translate_article`）  |
+| kind                                  | text       | ジョブ種別（`summary` / `translate_article` / `score_articles`） |
 | status                                | text       | `pending` / `running` / `succeeded` / `failed` |
 | input / result                        | JSON NULL  | 入力・結果                                     |
 | error                                 | text NULL  | 失敗理由                                       |
@@ -259,3 +337,6 @@ config/
 | `summary_articles(article_id)`      | 記事からサマリへの逆引き                                                       |
 | `summaries(period_start)`           | サマリ一覧                                                                     |
 | `ai_jobs(status, created_at)`       | 未処理ジョブの取得                                                             |
+| `article_feedbacks(updated_at)`     | フィードバック履歴の一覧                                                       |
+| `article_recommendations(score DESC)` | おすすめ（スコアの高い順）の一覧                                             |
+| `article_recommendations(scored_at)` | 採点日時による絞り込み・並び替え                                       |

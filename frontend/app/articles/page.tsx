@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SHELL_REFRESH_EVENT } from "@/components/AppShell";
 import { BookmarkIcon } from "@/components/BookmarkIcon";
+import { ScoreBadgeSmall } from "@/components/ScoreBadge";
 import { useToast } from "@/components/Toast";
 import { ApiErrorPanel, LoadingSkeleton } from "@/components/states";
 import { TranslatedBadge } from "@/components/Translation";
@@ -629,6 +630,13 @@ export default function ArticlesPage() {
                       <span className="art-meta-feed">{a.feed_name}</span>
                       {d && (
                         <span className="art-meta-time">{formatTime(d)}</span>
+                      )}
+                      {a.recommendation && (
+                        <ScoreBadgeSmall
+                          score={a.recommendation.score}
+                          stale={a.recommendation.stale}
+                          reason={a.recommendation.reason}
+                        />
                       )}
                       {a.translated_at && <TranslatedBadge />}
                     </span>

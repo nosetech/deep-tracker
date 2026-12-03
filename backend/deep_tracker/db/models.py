@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -141,6 +142,77 @@ class Article(Base):
     translation_truncated: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     feed: Mapped[Feed] = relationship(back_populates="articles")
+
+
+class Interest(Base):
+    """興味情報（キーワード・トピックの自由記述）。設定ではなくGUIで管理するユーザーのデータ。"""
+
+    __tablename__ = "interests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # 前後の空白を除いた本文。改行は保持する
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class ArticleFeedback(Base):
+    """記事への「興味あり/なし」。記事1件につき最新の判定1行。
+
+    学習用の履歴として残すため、記事が削除されても行は消さず article_id を NULL にする。
+    表示用に記事タイトル・URL・フィード名のスナップショットを持つ。
+    """
+
+    __tablename__ = "article_feedbacks"
+    __table_args__ = (
+        Index("ix_article_feedbacks_updated_at", "updated_at"),
+        CheckConstraint("value IN ('interested', 'not_interested')", name="value"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int | None] = mapped_column(
+        ForeignKey("articles.id", ondelete="SET NULL"), unique=True
+    )
+    # interested / not_interested
+    value: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # 判定日時（反対の判定に変えると更新される）
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+    article_title: Mapped[str] = mapped_column(Text)
+    # 日本語訳のタイトル。未翻訳は NULL
+    article_title_ja: Mapped[str | None] = mapped_column(Text)
+    article_url: Mapped[str | None] = mapped_column(String(2048))
+    feed_name: Mapped[str] = mapped_column(String(255))
+
+
+class ArticleRecommendation(Base):
+    """記事のおすすめスコア。記事1件につき最新の採点1行。
+
+    記事から派生するデータなので、記事が保存期間で削除されたら一緒に消す
+    （フィードバックと違いスナップショットは持たない）。
+    """
+
+    __tablename__ = "article_recommendations"
+    __table_args__ = (
+        Index("ix_article_recommendations_scored_at", "scored_at"),
+        CheckConstraint("score >= 0 AND score <= 100", name="score"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(
+        ForeignKey("articles.id", ondelete="CASCADE"), unique=True
+    )
+    # 0〜100 の整数
+    score: Mapped[int] = mapped_column(Integer)
+    # AIが付けた理由（1〜2文）
+    reason: Mapped[str] = mapped_column(Text)
+    scored_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # 採点に使った興味コンテキストの SHA-256（16進64文字）。現在値と異なれば「古い」スコア
+    context_hash: Mapped[str] = mapped_column(String(64))
+
+
+# スコアの高い順に並べるためのインデックス
+Index("ix_article_recommendations_score", ArticleRecommendation.score.desc())
 
 
 class SummaryArticle(Base):

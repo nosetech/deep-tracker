@@ -18,9 +18,15 @@ export const MOBILE_BACK_SLOT_ID = "mobile-back-slot";
 
 export const SHELL_REFRESH_EVENT = "dt:shell-refresh";
 
-function activeKey(pathname: string): NavKey {
-  if (pathname.startsWith("/articles")) return "articles";
+// おすすめから開いた記事詳細（?from=recommend）では、ナビの「おすすめ」を選択状態にする
+function activeKey(pathname: string, fromRecommend = false): NavKey {
+  if (pathname.startsWith("/recommend")) return "recommend";
+  if (pathname.startsWith("/articles"))
+    return fromRecommend && /^\/articles\/.+/.test(pathname)
+      ? "recommend"
+      : "articles";
   if (pathname.startsWith("/feeds")) return "feeds";
+  if (pathname.startsWith("/interests")) return "interests";
   return "summary";
 }
 
@@ -58,7 +64,15 @@ function BrandMark({ className }: { className: string }) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const active = activeKey(pathname);
+  // useSearchParams はレイアウトで使うと静的描画の Suspense 境界が必要になるため、遷移のたびに URL から読む
+  const [fromRecommend, setFromRecommend] = useState(false);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFromRecommend(
+      new URLSearchParams(window.location.search).get("from") === "recommend",
+    );
+  }, [pathname]);
+  const active = activeKey(pathname, fromRecommend);
   const [errorCount, setErrorCount] = useState(0);
   const [lastFetch, setLastFetch] = useState<string | null>(null);
   const [version, setVersion] = useState<string | null>(null);

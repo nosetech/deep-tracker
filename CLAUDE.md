@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## リポジトリの現状
 
-`deep-tracker` は、RSSリーダー + AIによる要約システム。現在フェーズ0（基盤）で、`backend/` と `frontend/` の雛形がある。要件と開発計画は `docs/requirements.md`、技術選定は `docs/architecture.md` を読むこと。
+`deep-tracker` は、RSSリーダー + AIによる要約システム。`backend/`（Python）と `frontend/`（Next.js）があり、フェーズ6（レコメンド）まで実装済み（フェーズ7以降は未着手）。要件と開発計画は `docs/requirements.md`、技術選定は `docs/architecture.md` を読むこと。
 
 ## ビルド・lint・テストのコマンド
 
@@ -37,6 +37,8 @@ frontend（`frontend/` で実行。npm）:
   - `project/Deep Tracker.dc.html`: マスターのデザイン（約129KB。スタイル・状態ロジックもこの1ファイルに含まれる。`.logic.js` に分割された場合は**両方**を読むこと）
   - `project/feature/issue-126-translation.dc.html`: 記事の翻訳表示（#126）の作業用デザイン。マスターを複製して翻訳UIを追加したもの（マスターへのマージは未実施）
   - `project/feature/issue-125-feed-group.dc.html`: 購読フィードのグループ（#125）の作業用デザイン。マスターを複製してグループUIを追加したもの（マスターへのマージは未実施）
+  - `project/feature/issue-133-interest.dc.html`: 興味情報の管理画面と記事詳細の「興味あり/なし」ボタン（#133）の作業用デザイン。マスターを複製して興味情報のUIを追加したもの（マスターへのマージは未実施）
+  - `project/feature/issue-152-recommend.dc.html`: 「おすすめ」画面と記事一覧・記事詳細のスコア表示（#152）の作業用デザイン。`issue-133-interest.dc.html` を複製しておすすめのUIを追加したもの（マスターへのマージは未実施）
   - `project/Deep Tracker Icons.dc.html`: アイコン
   - `project/support.js` / `project/compat.json`: 共通スクリプト・互換設定
   - `index.html`、`artifact-type/` と `SKILL.md` は Artifact の仕組み側のファイルでデザインではない。読まない。

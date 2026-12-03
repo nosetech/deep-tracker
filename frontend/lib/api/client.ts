@@ -7,11 +7,20 @@ import type {
   BulkEnabledResult,
   BulkReadResult,
   Feed,
+  FeedbackItem,
+  FeedbackList,
+  FeedbackState,
+  FeedbackValue,
   FeedGroup,
   FetchResult,
   GenerationState,
+  Interest,
   MarkState,
   ReadState,
+  RecommendationList,
+  RecommendationNeighbors,
+  RecommendationQuery,
+  RecommendationStatus,
   SummaryConfig,
   SummaryDetail,
   SummaryListItem,
@@ -30,6 +39,15 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+function toParams(query: Record<string, unknown>): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== "") params.set(k, String(v));
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -143,6 +161,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ is_marked: isMarked }),
     }),
+  /** 記事のフィードバックを設定する。null で取り消し */
+  setArticleFeedback: (id: number, value: FeedbackValue | null) =>
+    request<FeedbackState>(`/articles/${id}/feedback`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    }),
   translateArticle: (id: number) =>
     request<{ job_id: number }>(`/articles/${id}/translate`, {
       method: "POST",
@@ -160,4 +184,57 @@ export const api = {
     ),
   generateSummary: () =>
     request<GenerationState>("/summaries/generate", { method: "POST" }),
+  listInterests: () => request<Interest[]>("/interests"),
+  createInterest: (text: string) =>
+    request<Interest>("/interests", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  updateInterest: (id: number, text: string) =>
+    request<Interest>(`/interests/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ text }),
+    }),
+  deleteInterest: (id: number) =>
+    request<void>(`/interests/${id}`, { method: "DELETE" }),
+  listFeedbacks: (
+    query: { value?: FeedbackValue; page?: number; per_page?: number } = {},
+  ) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined) params.set(k, String(v));
+    }
+    const qs = params.toString();
+    return request<FeedbackList>(`/feedbacks${qs ? `?${qs}` : ""}`);
+  },
+  /** 履歴からの取り消し。削除した履歴を返す（restoreFeedback に渡すと元に戻せる） */
+  deleteFeedback: (id: number) =>
+    request<FeedbackItem>(`/feedbacks/${id}`, { method: "DELETE" }),
+  restoreFeedback: (item: FeedbackItem) =>
+    request<FeedbackItem>("/feedbacks", {
+      method: "POST",
+      body: JSON.stringify({
+        article_id: item.article_id,
+        value: item.value,
+        created_at: item.created_at,
+        updated_at: item.updated_at,
+        article_title: item.article_title,
+        article_title_ja: item.article_title_ja,
+        article_url: item.article_url,
+        feed_name: item.feed_name,
+      }),
+    }),
+  listRecommendations: (query: RecommendationQuery) =>
+    request<RecommendationList>(`/recommendations${toParams(query)}`),
+  getRecommendationStatus: () =>
+    request<RecommendationStatus>("/recommendations/status"),
+  /** 再計算を開始する（バックグラウンドのジョブ）。状態は getRecommendationStatus で確認する */
+  rescoreRecommendations: () =>
+    request<{ job_ids: number[] }>("/recommendations/rescore", {
+      method: "POST",
+    }),
+  getRecommendationNeighbors: (id: number, query: RecommendationQuery) =>
+    request<RecommendationNeighbors>(
+      `/recommendations/${id}/neighbors${toParams(query)}`,
+    ),
 };

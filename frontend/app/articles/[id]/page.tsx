@@ -7,7 +7,9 @@ import {
   MOBILE_BACK_SLOT_ID,
   SHELL_REFRESH_EVENT,
 } from "@/components/AppShell";
+import { ArticleFeedbackCard } from "@/components/ArticleFeedback";
 import { BookmarkIcon } from "@/components/BookmarkIcon";
+import { RecommendationCard } from "@/components/ScoreBadge";
 import { useToast } from "@/components/Toast";
 import {
   PartialTranslationNote,
@@ -23,8 +25,14 @@ import {
   parseUnreadOnly,
   serializeUnreadOnly,
 } from "@/lib/nav-scope";
+import {
+  REC_FILTER_STORAGE_KEY,
+  buildRecQuery,
+  parseRecNavContext,
+} from "@/lib/recommend";
 import { sanitizeHtml } from "@/lib/sanitize";
-import type { ArticleDetail } from "@/lib/api/types";
+import { loadSessionState } from "@/lib/session-state";
+import type { ArticleDetail, RecommendationNeighbors } from "@/lib/api/types";
 
 function refreshShell() {
   window.dispatchEvent(new Event(SHELL_REFRESH_EVENT));
@@ -163,9 +171,45 @@ export default function ArticleDetailPage() {
   const content = tr.content;
   const html = useMemo(() => (content ? sanitizeHtml(content) : ""), [content]);
 
-  // サマリの元記事から開いた場合は、戻り先をサマリにする
-  const fromSummary = useSearchParams().get("from") === "summary";
-  const backLabel = fromSummary ? "サマリに戻る" : "記事一覧に戻る";
+  // サマリの元記事・フィードバック履歴から開いた場合は、戻り先をそちらにする
+  const from = useSearchParams().get("from");
+  const fromSummary = from === "summary";
+  const fromInterest = from === "interest";
+  const fromRecommend = from === "recommend";
+  const backLabel = fromSummary
+    ? "サマリに戻る"
+    : fromInterest
+      ? "フィードバック履歴に戻る"
+      : fromRecommend
+        ? "おすすめに戻る"
+        : "記事一覧に戻る";
+
+  // おすすめから開いた場合は、前後の記事をおすすめの並び順（おすすめ画面の条件）にする
+  const [recNav, setRecNav] = useState<{
+    id: number;
+    nav: RecommendationNeighbors;
+  } | null>(null);
+  useEffect(() => {
+    if (!fromRecommend || !Number.isInteger(id)) return;
+    const ctx = loadSessionState(REC_FILTER_STORAGE_KEY, parseRecNavContext);
+    if (!ctx) return;
+    let cancelled = false;
+    const query = buildRecQuery(ctx.filter, ctx.windowDays);
+    api
+      .getRecommendationNeighbors(id, {
+        ...query,
+        unread_only: unreadOnly || ctx.filter.hideRead || undefined,
+      })
+      .then((nav) => {
+        if (!cancelled) setRecNav({ id, nav });
+      })
+      .catch(() => {
+        // 取得できなければ、通常の前後記事を表示する
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fromRecommend, id, unreadOnly]);
 
   // 新旧記事へ移動した回数。URLの depth に持ち、「戻る」で一覧まで一度に戻る
   const searchParams = useSearchParams();
@@ -174,13 +218,26 @@ export default function ArticleDetailPage() {
   // 新旧記事への移動は履歴を積む(ブラウザの戻るで直前の記事に戻れる)
   const goAdjacent = (targetId: number) => {
     const q = new URLSearchParams({ depth: String(depth + 1) });
-    if (fromSummary) q.set("from", "summary");
+    if (fromSummary || fromInterest || fromRecommend)
+      q.set(
+        "from",
+        fromSummary ? "summary" : fromInterest ? "interest" : "recommend",
+      );
     router.push(`/articles/${targetId}?${q}`);
   };
 
   const goBack = () => {
     if (window.history.length > depth + 1) window.history.go(-(depth + 1));
-    else router.push(fromSummary ? "/" : "/articles");
+    else
+      router.push(
+        fromSummary
+          ? "/"
+          : fromInterest
+            ? "/interests?tab=feedback"
+            : fromRecommend
+              ? "/recommend"
+              : "/articles",
+      );
   };
 
   const toggleMark = async () => {
@@ -256,6 +313,11 @@ export default function ArticleDetailPage() {
     );
 
   const when = article.published_at ?? article.fetched_at;
+  // おすすめの並び順で辿れるのは、採点済みの記事だけ
+  const byScore =
+    fromRecommend && article.recommendation !== null && recNav?.id === id;
+  const newer = byScore ? recNav.nav.higher : article.newer;
+  const older = byScore ? recNav.nav.lower : article.older;
 
   return (
     <div className="art-detail">
@@ -358,6 +420,13 @@ export default function ArticleDetailPage() {
           ? "開いた時点で既読になりました"
           : "未読として残しています"}
       </div>
+      {article.recommendation && (
+        <RecommendationCard
+          score={article.recommendation.score}
+          stale={article.recommendation.stale}
+          reason={article.recommendation.reason}
+        />
+      )}
       <div className="det-content" lang={tr.lang}>
         <TranslationError
           tr={tr}
@@ -373,6 +442,16 @@ export default function ArticleDetailPage() {
         )}
         <PartialTranslationNote tr={tr} />
       </div>
+      <ArticleFeedbackCard
+        key={article.id}
+        articleId={article.id}
+        feedback={article.feedback}
+        onChange={(feedback) =>
+          setArticle((cur) =>
+            cur && cur.id === article.id ? { ...cur, feedback } : cur,
+          )
+        }
+      />
       <div className="det-navwrap">
         <div className="det-nav-head">
           <span className="det-nav-scope">前後の記事</span>
@@ -402,14 +481,16 @@ export default function ArticleDetailPage() {
         </div>
         <div className="det-nav">
           <div>
-            {article.newer ? (
+            {newer ? (
               <button
                 type="button"
                 className="det-nav-btn"
-                onClick={() => goAdjacent(article.newer!.id)}
+                onClick={() => goAdjacent(newer.id)}
               >
-                <span className="det-nav-label">← 新しい記事</span>
-                <span className="det-nav-title">{article.newer.title}</span>
+                <span className="det-nav-label">
+                  {byScore ? "← スコアが高い記事" : "← 新しい記事"}
+                </span>
+                <span className="det-nav-title">{newer.title}</span>
               </button>
             ) : (
               unreadOnly && (
@@ -418,14 +499,16 @@ export default function ArticleDetailPage() {
             )}
           </div>
           <div>
-            {article.older ? (
+            {older ? (
               <button
                 type="button"
                 className="det-nav-btn det-nav-older"
-                onClick={() => goAdjacent(article.older!.id)}
+                onClick={() => goAdjacent(older.id)}
               >
-                <span className="det-nav-label">古い記事 →</span>
-                <span className="det-nav-title">{article.older.title}</span>
+                <span className="det-nav-label">
+                  {byScore ? "スコアが低い記事 →" : "古い記事 →"}
+                </span>
+                <span className="det-nav-title">{older.title}</span>
               </button>
             ) : (
               unreadOnly && (
