@@ -11,6 +11,8 @@ from deep_tracker.db import (
     Article,
     Feed,
     Summary,
+    SummaryGroup,
+    SummaryGroupMember,
     create_db_engine,
     make_session_factory,
     upgrade_db,
@@ -203,3 +205,97 @@ def test_config_returns_next_run(client, monkeypatch, tmp_path, interval):
         assert next_run.weekday() == 0
     if interval == "monthly":
         assert next_run.day == 1
+
+
+def _seed_grouped(factory):
+    """その他のフィード（AWS: 古い記事・新しい記事）とグループ AI のフィード（ai: 記事1件）。"""
+    _seed(factory)
+    now = datetime.now(UTC)
+    with factory() as s:
+        feed = Feed(name="ai", url="https://example.com/ai")
+        group = SummaryGroup(name="AI")
+        s.add_all([feed, group])
+        s.flush()
+        s.add(SummaryGroupMember(summary_group_id=group.id, feed_id=feed.id))
+        art = Article(
+            feed_id=feed.id,
+            guid="ai1",
+            title="AI記事",
+            url="https://example.com/ai1",
+            published_at=now - timedelta(days=8),
+        )
+        s.add(art)
+        s.flush()
+        body = {
+            "overview": "AI総評",
+            "topics": [{"title": "TA", "summary": "SA", "article_ids": [art.id]}],
+        }
+        s.add(
+            Summary(
+                period_start=now - timedelta(days=14),
+                period_end=now - timedelta(days=7),
+                body=json.dumps(body),
+                status="succeeded",
+                articles=[art],
+                summary_group_id=group.id,
+            )
+        )
+        s.commit()
+        return group.id
+
+
+def test_summaries_are_per_group(client, factory):
+    gid = _seed_grouped(factory)
+    others = client.get("/api/summaries").json()
+    assert len(others) == 1
+    assert others[0]["summary_group_id"] is None
+    assert others[0]["summary_group_name"] is None
+    grouped = client.get(f"/api/summaries?summary_group_id={gid}").json()
+    assert len(grouped) == 1
+    assert grouped[0]["summary_group_name"] == "AI"
+
+    latest = client.get(f"/api/summaries/latest?summary_group_id={gid}").json()
+    assert latest["overview"] == "AI総評"
+    assert latest["is_latest"] is True
+    assert latest["summary_group_id"] == gid
+    # 期間後の新着は、そのグループのフィードの記事だけ（AIフィードには期間後の記事が無い）
+    assert latest["new_since"] == {"count": 0, "unread_count": 0}
+    assert client.get("/api/summaries/latest").json()["new_since"]["count"] == 1
+    assert client.get("/api/summaries/latest?summary_group_id=999").status_code == 404
+
+
+def test_generate_is_per_group(client, factory):
+    gid = _seed_grouped(factory)
+    # AIグループには期間後の記事が無いため生成できない
+    assert client.post(f"/api/summaries/generate?summary_group_id={gid}").status_code == 409
+    other = client.post("/api/summaries/generate").json()
+    assert other["state"] == "running"
+    assert other["article_count"] == 1
+    # その他が生成中でも、AIグループの状態には影響しない
+    assert client.get(f"/api/summaries/generation?summary_group_id={gid}").json()["state"] == "idle"
+    assert client.get("/api/summaries/generation").json()["state"] == "running"
+    with factory() as s:
+        job = s.query(AiJob).one()
+        assert job.input["summary_group_id"] is None
+
+
+def test_generation_without_group_key_is_others(client, factory):
+    """summary_group_id キーが無い既存のジョブは「その他」として扱う。"""
+    _seed(factory)
+    now = datetime.now(UTC)
+    with factory() as s:
+        s.add(
+            AiJob(
+                kind="summary",
+                status="running",
+                input={
+                    "period_start": (now - timedelta(days=1)).isoformat(),
+                    "period_end": now.isoformat(),
+                },
+            )
+        )
+        s.commit()
+    assert client.get("/api/summaries/generation").json()["state"] == "running"
+    assert client.post("/api/summaries/generate").json()["state"] == "running"
+    with factory() as s:
+        assert s.query(AiJob).count() == 1

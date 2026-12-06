@@ -16,13 +16,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from deep_tracker.ai import AIError, AIProvider
 from deep_tracker.ai.output import strip_code_fence
-from deep_tracker.db import Article, Summary
+from deep_tracker.db import Article, Summary, SummaryGroup
 from deep_tracker.jobs.ai_jobs import (
     STATUS_FAILED,
     STATUS_RUNNING,
     STATUS_SUCCEEDED,
     JobHandler,
 )
+from deep_tracker.summary.groups import resolve_summary_group_feeds
 
 logger = logging.getLogger("deep_tracker.summary")
 
@@ -49,8 +50,17 @@ class _SummaryOutput(BaseModel):
     topics: list[_Topic]
 
 
-def load_prompt() -> str:
-    return resources.files("deep_tracker.summary").joinpath("prompts/summary.md").read_text("utf-8")
+def load_prompt(group_name: str | None = None) -> str:
+    """プロンプトを返す。グループ名があれば、そのカテゴリに沿った総評にする指示を加える。"""
+    prompt = (
+        resources.files("deep_tracker.summary").joinpath("prompts/summary.md").read_text("utf-8")
+    )
+    if group_name:
+        prompt += (
+            f"\n\nこのサマリは「{group_name}」カテゴリの記事だけを対象にしています。"
+            "総評は、このカテゴリの観点でまとめてください。"
+        )
+    return prompt
 
 
 def parse_summary_output(text: str, valid_article_ids: set[int]) -> dict[str, Any]:
@@ -85,15 +95,31 @@ def generate_summary(
     provider: AIProvider,
     period_start: datetime,
     period_end: datetime,
+    summary_group_id: int | None = None,
 ) -> Summary | None:
     """期間内の記事からサマリを生成する。記事が0件なら生成せず None を返す。
 
+    `summary_group_id` を指定すると、そのサマリ用グループの対象フィードの記事だけを使う。
+    None は「その他」（どのサマリ用グループにも属さないフィード）。
+
     AI呼び出しや出力検証に失敗した場合は、status=failed のサマリを残して例外を再送出する。
     """
+    group_name = None
+    if summary_group_id is not None:
+        group_name = session.scalar(
+            select(SummaryGroup.name).where(SummaryGroup.id == summary_group_id)
+        )
+        if group_name is None:
+            raise AIError("サマリ用グループが見つかりません")
+    feed_ids = resolve_summary_group_feeds(session, summary_group_id)
     articles = list(
         session.scalars(
             select(Article)
-            .where(Article.published_at >= period_start, Article.published_at < period_end)
+            .where(
+                Article.published_at >= period_start,
+                Article.published_at < period_end,
+                Article.feed_id.in_(feed_ids),
+            )
             .order_by(Article.published_at.desc(), Article.id.desc())
             .limit(MAX_ARTICLES)
         )
@@ -102,12 +128,17 @@ def generate_summary(
         logger.info("対象期間に記事が無いため、サマリを生成しません")
         return None
 
-    summary = Summary(period_start=period_start, period_end=period_end, status=STATUS_RUNNING)
+    summary = Summary(
+        period_start=period_start,
+        period_end=period_end,
+        status=STATUS_RUNNING,
+        summary_group_id=summary_group_id,
+    )
     session.add(summary)
     session.commit()
     try:
         payload = json.dumps([_article_payload(a) for a in articles], ensure_ascii=False)
-        result = provider.generate(load_prompt(), input_text=payload)
+        result = provider.generate(load_prompt(group_name), input_text=payload)
         body = parse_summary_output(result.text, {a.id for a in articles})
     except Exception:
         summary.status = STATUS_FAILED
@@ -125,14 +156,17 @@ def generate_summary(
 def make_summary_handler(session_factory: sessionmaker[Session]) -> JobHandler:
     """AIジョブ（kind=summary）のハンドラを返す。
 
-    入力は {"period_start": ISO8601, "period_end": ISO8601}（タイムゾーン付き）。
+    入力は {"period_start": ISO8601, "period_end": ISO8601, "summary_group_id": int | None}
+    （期間はタイムゾーン付き。キーが無い・None は「その他」）。
     """
 
     def handler(input_data: Any, provider: AIProvider) -> dict[str, Any]:
         start = datetime.fromisoformat(input_data["period_start"])
         end = datetime.fromisoformat(input_data["period_end"])
         with session_factory() as session:
-            summary = generate_summary(session, provider, start, end)
+            summary = generate_summary(
+                session, provider, start, end, input_data.get("summary_group_id")
+            )
             if summary is None:
                 return {"summary_id": None, "skipped": "対象期間に記事がありません"}
             return {"summary_id": summary.id, "article_count": len(summary.articles)}

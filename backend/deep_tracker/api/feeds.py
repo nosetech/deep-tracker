@@ -19,6 +19,12 @@ from deep_tracker.feeds import (
     fetch_and_store,
     register_feed,
 )
+from deep_tracker.summary.groups import (
+    FeedConflictError,
+    check_feed_group_change,
+    conflicts_payload,
+    format_conflicts,
+)
 
 router = APIRouter(prefix="/feeds", tags=["feeds"])
 
@@ -153,6 +159,19 @@ def _validate_group(session: Session, group_id: int | None) -> int | None:
     return group_id
 
 
+def _check_summary_group(session: Session, feed: Feed, group_id: int | None) -> None:
+    """所属フィードグループの変更で、サマリ用グループの所属が食い違う場合は 409。"""
+    try:
+        check_feed_group_change(session, feed, group_id)
+    except FeedConflictError as e:
+        raise _error(
+            409,
+            "feed_conflict",
+            format_conflicts(e.conflicts),
+            conflicts=conflicts_payload(e.conflicts),
+        ) from None
+
+
 def _get_feed(session: Session, feed_id: int) -> Feed:
     feed = session.get(Feed, feed_id)
     if feed is None:
@@ -221,6 +240,7 @@ def update_feed(
         raise _error(422, "invalid_name", "名称を空にはできません")
     if "group_id" in sent:
         _validate_group(session, body.group_id)
+        _check_summary_group(session, feed, body.group_id)
     if new_url is not None and new_url != feed.url:
         other = session.scalar(select(Feed.id).where(Feed.url == new_url, Feed.id != feed.id))
         if other is not None:

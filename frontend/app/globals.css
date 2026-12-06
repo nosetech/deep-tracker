@@ -4222,3 +4222,301 @@ span.fb-title {
     display: none;
   }
 }
+
+/* ---- サマリ用グループ（購読フィード画面の管理UI。#127） ---- */
+.sg-section {
+  margin-top: 36px;
+}
+
+.sg-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 6px;
+}
+
+.sg-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sg-head span {
+  font-size: 12.5px;
+  color: var(--tx3);
+}
+
+.sg-lead {
+  margin: 0 0 12px;
+  max-width: 44em;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--tx3);
+  text-wrap: pretty;
+}
+
+.sg-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.sg-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ac);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 2px 12px 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sg-row-main {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sg-row-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sg-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line2);
+  font-size: 11px;
+  color: var(--tx2);
+  white-space: nowrap;
+}
+
+.sg-row-name {
+  min-width: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sg-row-meta {
+  font-size: 12px;
+  color: var(--tx3);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sg-row-meta.is-mono {
+  font-family: var(--font-plex-mono), "IBM Plex Mono", monospace;
+}
+
+.sg-remove {
+  flex: none;
+  margin-left: auto;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.sg-pick-list {
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.sg-pick-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tx3);
+  letter-spacing: 0.04em;
+  padding: 4px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sg-pick-head-2 {
+  padding-top: 14px;
+}
+
+.sg-pick-none {
+  padding: 10px 4px;
+  font-size: 13px;
+  color: var(--tx3);
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-form label.sg-pick {
+  flex-direction: row;
+  font-weight: 400;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-form .sg-pick input {
+  flex: none;
+  margin: 3px 0 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--ac);
+}
+
+.sg-pick-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sg-pick-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sg-pick-meta {
+  font-size: 12px;
+  color: var(--tx3);
+  overflow-wrap: anywhere;
+}
+
+.sg-pick-note {
+  font-size: 12px;
+  color: var(--tx2);
+  overflow-wrap: anywhere;
+}
+
+.sg-conflict {
+  border: 1px solid var(--errLine);
+  background: var(--errSoft);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sg-conflict-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--err);
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.sg-conflict p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--tx);
+  text-wrap: pretty;
+}
+
+.sg-conflict ul {
+  margin: 0;
+  padding: 0 0 0 18px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--tx);
+}
+
+.sg-conflict strong {
+  font-weight: 600;
+}
+
+.sg-conflict-code {
+  font-family: var(--font-plex-mono), "IBM Plex Mono", monospace;
+  font-size: 12px;
+  color: var(--tx2);
+}
+
+/* ---- サマリ画面のサマリ用グループ切り替え（#127） ---- */
+button.sum-since {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.sum-tabs-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 20px;
+}
+
+.sum-tabs-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sum-tabs {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--surface2);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  height: 38px;
+  box-sizing: border-box;
+}
+
+.sum-tabs button {
+  border: 0;
+  border-radius: 6px;
+  padding: 0 12px;
+  cursor: pointer;
+  font-size: 13px;
+  white-space: nowrap;
+  background: transparent;
+  color: var(--tx2);
+  font-weight: 500;
+}
+
+.sum-tabs button.is-on {
+  background: var(--surface);
+  color: var(--tx);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(20, 22, 30, 0.12);
+}
+
+.sum-tabs-manage {
+  color: var(--ac);
+  font-size: 12.5px;
+  padding: 4px 0;
+  white-space: nowrap;
+}
+
+.sum-tag-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

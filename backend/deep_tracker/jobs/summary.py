@@ -4,6 +4,7 @@
 0時区切り。週次は月曜始まり）を対象にサマリを生成する。起動は頻繁でよく、同一期間のサマリが
 成功済み・実行中の場合は何もしない。失敗した場合はその場では再試行せず、次回の起動で再試行する。
 同一期間で `MAX_FAILED_ATTEMPTS` 回連続して失敗したら、それ以降は再試行しない。
+サマリ用グループがあれば「その他」とグループごとに順番に生成し、判定・失敗上限もグループごとに行う。
 """
 
 import argparse
@@ -19,7 +20,13 @@ from sqlalchemy.orm import Session
 from deep_tracker.ai import AIProvider, create_provider
 from deep_tracker.config import ConfigError, Settings, get_settings
 from deep_tracker.config.models import SummaryInterval
-from deep_tracker.db import Summary, create_db_engine, make_session_factory, upgrade_db
+from deep_tracker.db import (
+    Summary,
+    SummaryGroup,
+    create_db_engine,
+    make_session_factory,
+    upgrade_db,
+)
 from deep_tracker.jobs.ai_jobs import STATUS_FAILED, STATUS_RUNNING, STATUS_SUCCEEDED
 from deep_tracker.jobs.fetch import (
     AlreadyRunningError,
@@ -92,6 +99,54 @@ def _topic_titles(summary: Summary) -> list[str]:
     return titles
 
 
+def _label(group: SummaryGroup | None) -> str:
+    return group.name if group is not None else "その他"
+
+
+def _should_generate(
+    session: Session, start: datetime, end: datetime, group: SummaryGroup | None
+) -> bool:
+    """この期間・グループのサマリを生成すべきか（生成済み・実行中・失敗上限ならスキップ）。"""
+    gid = group.id if group is not None else None
+    label = _label(group)
+    rows = session.execute(
+        select(Summary.status, func.count())
+        .where(
+            Summary.period_start == start,
+            Summary.period_end == end,
+            Summary.summary_group_id.is_(None) if gid is None else Summary.summary_group_id == gid,
+        )
+        .group_by(Summary.status)
+    ).all()
+    counts = {status: count for status, count in rows}
+    if counts.get(STATUS_SUCCEEDED):
+        logger.info("期間 %s〜%s のサマリ（%s）は生成済みのためスキップします", start, end, label)
+        return False
+    if counts.get(STATUS_RUNNING):
+        logger.info("期間 %s〜%s のサマリ（%s）は実行中のためスキップします", start, end, label)
+        return False
+    failed = counts.get(STATUS_FAILED, 0)
+    if failed >= MAX_FAILED_ATTEMPTS:
+        logger.warning(
+            "期間 %s〜%s のサマリ（%s）は %d 回失敗したため、再試行せずスキップします",
+            start,
+            end,
+            label,
+            failed,
+        )
+        return False
+    if failed:
+        logger.info(
+            "期間 %s〜%s のサマリ（%s）は前回失敗したため再試行します（%d/%d 回失敗済み）",
+            start,
+            end,
+            label,
+            failed,
+            MAX_FAILED_ATTEMPTS,
+        )
+    return True
+
+
 def run_scheduled_summary(
     session: Session,
     provider: AIProvider,
@@ -99,60 +154,53 @@ def run_scheduled_summary(
     *,
     now: datetime | None = None,
     notifier: SlackNotifier | None = None,
-) -> Summary | None:
-    """対象期間のサマリを未生成なら生成する。
+) -> list[Summary]:
+    """対象期間のサマリを、「その他」とサマリ用グループごとに、未生成なら生成する。
 
-    生成しなかった（済み・実行中・失敗上限・記事なし）場合は None。
+    生成したサマリのリストを返す（済み・実行中・失敗上限・記事なしのグループは含まない）。
 
-    AI処理が失敗した場合は status=failed のサマリが残り、例外は再送出される。
-    失敗したサマリは次回の呼び出しで再試行し、同一期間で MAX_FAILED_ATTEMPTS 回失敗したら止める。
+    スキップ判定と失敗の上限は (期間, グループ) ごとに働く。あるグループで AI処理が失敗しても、
+    status=failed のサマリを残して他のグループの生成を続け、最後に最初の例外を再送出する。
+    失敗したサマリは次回の呼び出しで再試行し、同一期間・グループで
+    MAX_FAILED_ATTEMPTS 回失敗したら止める。
     """
     now = now or datetime.now().astimezone()
     start, end = summary_period(settings.summary.interval, now)
-    rows = session.execute(
-        select(Summary.status, func.count())
-        .where(Summary.period_start == start, Summary.period_end == end)
-        .group_by(Summary.status)
-    ).all()
-    counts = {status: count for status, count in rows}
-    if counts.get(STATUS_SUCCEEDED):
-        logger.info("期間 %s〜%s のサマリは生成済みのためスキップします", start, end)
-        return None
-    if counts.get(STATUS_RUNNING):
-        logger.info("期間 %s〜%s のサマリは実行中のためスキップします", start, end)
-        return None
-    failed = counts.get(STATUS_FAILED, 0)
-    if failed >= MAX_FAILED_ATTEMPTS:
-        logger.warning(
-            "期間 %s〜%s のサマリは %d 回失敗したため、再試行せずスキップします",
-            start,
-            end,
-            failed,
-        )
-        return None
-    if failed:
-        logger.info(
-            "期間 %s〜%s のサマリは前回失敗したため再試行します（%d/%d 回失敗済み）",
-            start,
-            end,
-            failed,
-            MAX_FAILED_ATTEMPTS,
-        )
-
     notifier = notifier or SlackNotifier(settings)
-    try:
-        summary = generate_summary(session, provider, start, end)
-    except Exception as e:
-        if settings.slack.notify_on_failure:
-            notifier.notify(
-                "サマリの生成に失敗しました", f"期間: {start:%Y-%m-%d}〜{end:%Y-%m-%d}\n{e}"
+    groups: list[SummaryGroup | None] = [
+        None,
+        *session.scalars(select(SummaryGroup).order_by(SummaryGroup.position, SummaryGroup.id)),
+    ]
+    generated: list[Summary] = []
+    first_error: Exception | None = None
+    for group in groups:
+        if not _should_generate(session, start, end, group):
+            continue
+        label = _label(group)
+        try:
+            summary = generate_summary(
+                session, provider, start, end, group.id if group is not None else None
             )
-        raise
-    if summary is not None and summary.status == STATUS_SUCCEEDED:
-        lines = [f"期間: {start:%Y-%m-%d}〜{end:%Y-%m-%d} / 元記事 {len(summary.articles)} 件"]
-        lines += [f"• {t}" for t in _topic_titles(summary)]
-        notifier.notify("サマリを生成しました", "\n".join(lines), path="/")
-    return summary
+        except Exception as e:
+            logger.exception("サマリ（%s）の生成に失敗しました", label)
+            if settings.slack.notify_on_failure:
+                title = "サマリの生成に失敗しました"
+                if group is not None:
+                    title = f"サマリの生成に失敗しました（{group.name}）"
+                notifier.notify(title, f"期間: {start:%Y-%m-%d}〜{end:%Y-%m-%d}\n{e}")
+            first_error = first_error or e
+            continue
+        if summary is not None and summary.status == STATUS_SUCCEEDED:
+            generated.append(summary)
+            lines = [f"期間: {start:%Y-%m-%d}〜{end:%Y-%m-%d} / 元記事 {len(summary.articles)} 件"]
+            lines += [f"• {t}" for t in _topic_titles(summary)]
+            title = "サマリを生成しました"
+            if group is not None:
+                title = f"サマリを生成しました（{group.name}）"
+            notifier.notify(title, "\n".join(lines), path="/")
+    if first_error is not None:
+        raise first_error
+    return generated
 
 
 def main(argv: list[str] | None = None) -> int:
