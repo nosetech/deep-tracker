@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -149,13 +149,18 @@ def rename_group(group_id: int, body: SummaryGroupIn, session: SessionDep) -> Su
 
 @router.delete("/{group_id}", status_code=204)
 def delete_group(group_id: int, session: SessionDep) -> None:
-    """サマリ用グループと、そのグループのサマリを削除する。
+    """サマリ用グループを削除する。
 
     フィード・フィードグループ・記事は残り、対象だったフィードは「その他」に戻る。
-    グループのサマリを残すと「その他」の履歴に混ざるため、一緒に消す。
+    グループのサマリ（履歴）は残し、「その他」の履歴に元のグループ名付きで出す
+    （summary_group_id を外し、生成時に保存したグループ名を残す）。
     """
     group = _get_group(session, group_id)
-    session.execute(delete(Summary).where(Summary.summary_group_id == group.id))
+    session.execute(
+        update(Summary)
+        .where(Summary.summary_group_id == group.id)
+        .values(summary_group_id=None, summary_group_name=group.name)
+    )
     session.execute(
         delete(SummaryGroupMember).where(SummaryGroupMember.summary_group_id == group.id)
     )

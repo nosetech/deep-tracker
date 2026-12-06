@@ -133,6 +133,7 @@ def generate_summary(
         period_end=period_end,
         status=STATUS_RUNNING,
         summary_group_id=summary_group_id,
+        summary_group_name=group_name,
     )
     session.add(summary)
     session.commit()

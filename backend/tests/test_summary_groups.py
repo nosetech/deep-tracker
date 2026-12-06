@@ -202,24 +202,32 @@ def test_deleting_feed_or_feed_group_removes_membership(client, factory, seeded)
         assert s.scalars(select(SummaryGroupMember)).all() == []
 
 
-def test_delete_removes_group_summaries_only(client, factory, seeded):
+def test_delete_keeps_group_summaries_as_deleted(client, factory, seeded):
+    """削除したグループのサマリは残り、「その他」の履歴に元のグループ名付きで出る（最新には含めない）。"""
     gid = _create(client, "A")
     now = datetime.now(UTC)
     with factory() as s:
-        for group_id in (gid, None):
+        for group_id, name, offset in ((gid, "A", 14), (None, None, 21)):
             s.add(
                 Summary(
-                    period_start=now - timedelta(days=7),
-                    period_end=now,
+                    period_start=now - timedelta(days=offset + 7),
+                    period_end=now - timedelta(days=offset),
                     body=json.dumps({"overview": "o", "topics": []}),
                     status="succeeded",
                     summary_group_id=group_id,
+                    summary_group_name=name,
                 )
             )
         s.commit()
     assert client.delete(f"/api/summary-groups/{gid}").status_code == 204
-    with factory() as s:
-        assert [x.summary_group_id for x in s.scalars(select(Summary))] == [None]
+    items = client.get("/api/summaries").json()
+    assert sorted(i["summary_group_name"] or "" for i in items) == ["", "A"]
+    assert all(i["summary_group_id"] is None for i in items)
+    # 最新・手動生成の期間などは、削除したグループのサマリを「その他」として扱わない
+    latest = client.get("/api/summaries/latest").json()
+    assert latest["summary_group_name"] is None
+    deleted = next(i for i in items if i["summary_group_name"] == "A")
+    assert client.get(f"/api/summaries/{deleted['id']}").json()["is_latest"] is False
 
 
 def test_existing_summaries_are_others_after_migration(factory):

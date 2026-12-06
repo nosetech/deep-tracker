@@ -675,7 +675,7 @@ export function SummaryGroupsSection({ feeds, feedGroups }: Props) {
                 」を削除します。登録されているフィード{" "}
                 {groupFeeds(modal.group, feeds).length}
                 件は削除されず、以降は「その他」のサマリに含まれます。
-                このグループで生成済みのサマリ（履歴）も一緒に削除され、元に戻せません。
+                このグループで生成済みのサマリ（履歴）は削除されず、「その他」の履歴に元のグループ名付きで残ります。
               </p>
             )}
             {modal.type === "name" && (

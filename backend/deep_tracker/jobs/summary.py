@@ -114,7 +114,10 @@ def _should_generate(
         .where(
             Summary.period_start == start,
             Summary.period_end == end,
-            Summary.summary_group_id.is_(None) if gid is None else Summary.summary_group_id == gid,
+            # 「その他」は、削除したグループのサマリ（名前が残っているもの）を含めない
+            (Summary.summary_group_id.is_(None) & Summary.summary_group_name.is_(None))
+            if gid is None
+            else Summary.summary_group_id == gid,
         )
         .group_by(Summary.status)
     ).all()

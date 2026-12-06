@@ -307,3 +307,23 @@ def test_group_without_articles_is_not_generated(grouped):
     run_scheduled_summary(session, provider, settings, now=NOW, notifier=FakeNotifier())
     assert provider.calls == 3
     assert empty.id not in {s.summary_group_id for s in session.scalars(select(Summary))}
+
+
+def test_deleted_group_summary_does_not_block_others(grouped):
+    """削除したグループのサマリ（名前だけ残っている）は、「その他」の生成済み判定に含めない。"""
+    session, settings, ai, cloud = grouped
+    start, end = summary_period(settings.summary.interval, NOW)
+    session.add(
+        Summary(
+            period_start=start,
+            period_end=end,
+            status="succeeded",
+            summary_group_id=None,
+            summary_group_name="Deleted",
+        )
+    )
+    session.commit()
+    result = run_scheduled_summary(
+        session, MockProvider(), settings, now=NOW, notifier=FakeNotifier()
+    )
+    assert [s.summary_group_id for s in result] == [None, ai.id, cloud.id]

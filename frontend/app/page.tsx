@@ -97,6 +97,12 @@ function periodEnd(s: SummaryListItem): Date {
   return new Date(new Date(s.period_end).getTime() - 1);
 }
 
+// 削除したサマリ用グループのサマリ（グループは無く、元のグループ名だけが残っている）。
+// 「その他」の履歴にだけ出る。最新サマリにはならない
+function isDeletedGroup(s: SummaryListItem): boolean {
+  return s.summary_group_id === null && s.summary_group_name !== null;
+}
+
 function periodLabel(s: SummaryListItem): string {
   const start = new Date(s.period_start);
   return `${start.getFullYear()}年${mdw(start)}〜${mdw(periodEnd(s))}`;
@@ -226,7 +232,10 @@ export default function SummaryPage() {
           api.listFeeds(),
           api.listSummaryGroups(),
         ]);
-        const target = items.find((s) => s.id === keep) ?? items[0] ?? null;
+        const target =
+          items.find((s) => s.id === keep) ??
+          items.find((s) => !isDeletedGroup(s)) ??
+          null;
         const d = target ? await api.getSummary(target.id) : null;
         if (gen !== generationRef.current) return;
         setList(items);
@@ -344,7 +353,8 @@ export default function SummaryPage() {
   };
 
   const selectLatest = () => {
-    if (list[0]) select(list[0].id);
+    const latest = list.find((s) => !isDeletedGroup(s));
+    if (latest) select(latest.id);
   };
 
   const openSource = (s: SummarySource) => {
@@ -428,8 +438,8 @@ export default function SummaryPage() {
                 className="sum-tabs"
               >
                 {[
-                  [OTHER_KEY, "その他"],
                   ...sortedGroups.map((g) => [String(g.id), g.name]),
+                  [OTHER_KEY, "その他"],
                 ].map(([k, label]) => (
                   <button
                     key={k}
@@ -694,6 +704,26 @@ export default function SummaryPage() {
                   {s.kind} · 生成 {shortDate(s.created_at)} · {s.article_count}
                   件
                 </span>
+                {isDeletedGroup(s) && (
+                  <span
+                    className="sum-side-from"
+                    title={`削除したサマリ用グループ「${s.summary_group_name}」で生成`}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="11"
+                      height="11"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+                    </svg>
+                    {s.summary_group_name}
+                  </span>
+                )}
               </button>
             ))}
           </div>

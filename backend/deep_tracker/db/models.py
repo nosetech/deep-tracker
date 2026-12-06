@@ -289,6 +289,10 @@ class Summary(Base):
     summary_group_id: Mapped[int | None] = mapped_column(
         ForeignKey("summary_groups.id", ondelete="SET NULL"), index=True
     )
+    # 生成時のグループ名。グループを削除してもサマリを残し、元のグループ名を表示するために持つ。
+    # summary_group_id が NULL でこの値がある場合は「削除したグループのサマリ」
+    # （「その他」の履歴にだけ出す）
+    summary_group_name: Mapped[str | None] = mapped_column(String(255))
 
     articles: Mapped[list[Article]] = relationship(secondary="summary_articles")
 

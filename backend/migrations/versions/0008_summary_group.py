@@ -66,6 +66,7 @@ def upgrade() -> None:
     # 既存のサマリは NULL のまま（「その他」のサマリ＝これまでの全体サマリ）
     with op.batch_alter_table("summaries") as batch:
         batch.add_column(sa.Column("summary_group_id", sa.Integer(), nullable=True))
+        batch.add_column(sa.Column("summary_group_name", sa.String(length=255), nullable=True))
         batch.create_foreign_key(
             op.f("fk_summaries_summary_group_id_summary_groups"),
             "summary_groups",
@@ -82,6 +83,7 @@ def downgrade() -> None:
         batch.drop_constraint(
             op.f("fk_summaries_summary_group_id_summary_groups"), type_="foreignkey"
         )
+        batch.drop_column("summary_group_name")
         batch.drop_column("summary_group_id")
     op.drop_index(
         op.f("ix_summary_group_members_summary_group_id"), table_name="summary_group_members"

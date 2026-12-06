@@ -140,12 +140,17 @@ def _topics(summary: Summary) -> list[dict]:
         return []
 
 
-def _group_is(summary_group_id: int | None):
-    return (
-        Summary.summary_group_id.is_(None)
-        if summary_group_id is None
-        else Summary.summary_group_id == summary_group_id
-    )
+def _group_is(summary_group_id: int | None, *, with_deleted: bool = False):
+    """サマリ用グループのサマリ。None は「その他」。
+
+    with_deleted は、削除したグループのサマリ（元のグループ名だけが残っているもの）も含める。
+    履歴の一覧にだけ使い、最新・手動生成の期間などの判定には含めない。
+    """
+    if summary_group_id is not None:
+        return Summary.summary_group_id == summary_group_id
+    if with_deleted:
+        return Summary.summary_group_id.is_(None)
+    return Summary.summary_group_id.is_(None) & Summary.summary_group_name.is_(None)
 
 
 def _check_group(session: Session, summary_group_id: int | None) -> None:
@@ -157,6 +162,8 @@ def _list_item(session: Session, s: Summary) -> SummaryListItem:
     group_name = session.scalar(
         select(SummaryGroup.name).where(SummaryGroup.id == s.summary_group_id)
     )
+    # 削除したグループのサマリは、残してある元のグループ名を出す
+    group_name = group_name or s.summary_group_name
     return SummaryListItem(
         id=s.id,
         kind=_kind(_as_utc(s.period_start), _as_utc(s.period_end)),
@@ -221,7 +228,7 @@ def list_summaries(
 ) -> list[SummaryListItem]:
     rows = session.scalars(
         select(Summary)
-        .where(_succeeded(), _group_is(summary_group_id))
+        .where(_succeeded(), _group_is(summary_group_id, with_deleted=True))
         .order_by(Summary.created_at.desc(), Summary.id.desc())
     )
     return [_list_item(session, s) for s in rows]
