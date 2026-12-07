@@ -9,6 +9,8 @@ from deep_tracker.db.models import (
     Interest,
     Summary,
     SummaryArticle,
+    SummaryGroup,
+    SummaryGroupMember,
 )
 from deep_tracker.db.session import create_db_engine, make_session_factory, upgrade_db
 
@@ -23,6 +25,8 @@ __all__ = [
     "Interest",
     "Summary",
     "SummaryArticle",
+    "SummaryGroup",
+    "SummaryGroupMember",
     "create_db_engine",
     "make_session_factory",
     "upgrade_db",

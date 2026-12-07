@@ -166,6 +166,29 @@ export type SummaryListItem = {
   created_at: string;
   article_count: number;
   topic_count: number;
+  /** null は「その他」のサマリ */
+  summary_group_id: number | null;
+  summary_group_name: string | null;
+};
+
+/** サマリ用グループ（ユーザーのデータ。設定ファイルでは扱わない） */
+export type SummaryGroup = {
+  id: number;
+  name: string;
+  position: number;
+  created_at: string;
+  /** 登録しているフィードグループ・単体フィード */
+  feed_group_ids: number[];
+  feed_ids: number[];
+  feed_count: number;
+};
+
+/** 登録の重複（409 feed_conflict）で返る、重複したフィードと登録先 */
+export type FeedConflict = {
+  feed_id: number;
+  feed_name: string;
+  summary_group_id: number;
+  summary_group_name: string;
 };
 
 export type SummarySource = {

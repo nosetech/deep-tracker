@@ -3,7 +3,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
@@ -12,7 +12,7 @@ from deep_tracker.api.articles import SORT_KEY
 from deep_tracker.api.deps import get_session
 from deep_tracker.config import get_settings
 from deep_tracker.config.models import SummaryInterval
-from deep_tracker.db import AiJob, Article, Feed, Summary
+from deep_tracker.db import AiJob, Article, Feed, Summary, SummaryGroup
 from deep_tracker.jobs.ai_jobs import (
     STATUS_PENDING,
     STATUS_RUNNING,
@@ -21,11 +21,14 @@ from deep_tracker.jobs.ai_jobs import (
     is_rate_limited,
 )
 from deep_tracker.jobs.summary import next_summary_run
+from deep_tracker.summary.groups import resolve_summary_group_feeds
 from deep_tracker.summary.service import JOB_KIND
 
 router = APIRouter(prefix="/summaries", tags=["summaries"])
 
 SessionDep = Annotated[Session, Depends(get_session)]
+# サマリ用グループのID。省略時は「その他」（どのサマリ用グループにも属さないフィード）
+SummaryGroupQuery = Annotated[int | None, Query()]
 
 # 手動生成の対象期間。直近のサマリが無い場合にさかのぼる日数
 INTERVAL_DAYS = {SummaryInterval.DAILY: 1, SummaryInterval.WEEKLY: 7, SummaryInterval.MONTHLY: 30}
@@ -63,6 +66,9 @@ class SummaryListItem(BaseModel):
     created_at: datetime
     article_count: int
     topic_count: int
+    # NULL は「その他」
+    summary_group_id: int | None = None
+    summary_group_name: str | None = None
 
 
 class SummarySource(BaseModel):
@@ -99,6 +105,8 @@ class SummaryDetail(BaseModel):
     # サマリの対象期間より後に届いた記事
     new_since: NewSince
     is_latest: bool
+    summary_group_id: int | None = None
+    summary_group_name: str | None = None
 
 
 class GenerationState(BaseModel):
@@ -132,7 +140,30 @@ def _topics(summary: Summary) -> list[dict]:
         return []
 
 
+def _group_is(summary_group_id: int | None, *, with_deleted: bool = False):
+    """サマリ用グループのサマリ。None は「その他」。
+
+    with_deleted は、削除したグループのサマリ（元のグループ名だけが残っているもの）も含める。
+    履歴の一覧にだけ使い、最新・手動生成の期間などの判定には含めない。
+    """
+    if summary_group_id is not None:
+        return Summary.summary_group_id == summary_group_id
+    if with_deleted:
+        return Summary.summary_group_id.is_(None)
+    return Summary.summary_group_id.is_(None) & Summary.summary_group_name.is_(None)
+
+
+def _check_group(session: Session, summary_group_id: int | None) -> None:
+    if summary_group_id is not None and session.get(SummaryGroup, summary_group_id) is None:
+        raise HTTPException(status_code=404, detail="サマリ用グループが見つかりません")
+
+
 def _list_item(session: Session, s: Summary) -> SummaryListItem:
+    group_name = session.scalar(
+        select(SummaryGroup.name).where(SummaryGroup.id == s.summary_group_id)
+    )
+    # 削除したグループのサマリは、残してある元のグループ名を出す
+    group_name = group_name or s.summary_group_name
     return SummaryListItem(
         id=s.id,
         kind=_kind(_as_utc(s.period_start), _as_utc(s.period_end)),
@@ -141,13 +172,15 @@ def _list_item(session: Session, s: Summary) -> SummaryListItem:
         created_at=_as_utc(s.created_at),
         article_count=len(s.articles),
         topic_count=len(_topics(s)),
+        summary_group_id=s.summary_group_id,
+        summary_group_name=group_name,
     )
 
 
-def _latest_id(session: Session) -> int | None:
+def _latest_id(session: Session, summary_group_id: int | None) -> int | None:
     return session.scalar(
         select(Summary.id)
-        .where(_succeeded())
+        .where(_succeeded(), _group_is(summary_group_id))
         .order_by(Summary.created_at.desc(), Summary.id.desc())
     )
 
@@ -171,12 +204,13 @@ def _detail(session: Session, s: Summary) -> SummaryDetail:
             if a is not None
         ]
         topics.append(SummaryTopic(title=t["title"], summary=t["summary"], sources=sources))
+    feed_ids = resolve_summary_group_feeds(session, s.summary_group_id)
     since = SORT_KEY >= _as_utc(s.period_end)
     count, unread = session.execute(
         select(
             func.count(),
             func.coalesce(func.sum(case((Article.is_read.is_(False), 1), else_=0)), 0),
-        ).where(since)
+        ).where(since, Article.feed_id.in_(feed_ids))
     ).one()
     item = _list_item(session, s)
     return SummaryDetail(
@@ -184,14 +218,18 @@ def _detail(session: Session, s: Summary) -> SummaryDetail:
         overview=body.get("overview", ""),
         topics=topics,
         new_since=NewSince(count=count, unread_count=int(unread)),
-        is_latest=s.id == _latest_id(session),
+        is_latest=s.id == _latest_id(session, s.summary_group_id),
     )
 
 
 @router.get("", response_model=list[SummaryListItem])
-def list_summaries(session: SessionDep) -> list[SummaryListItem]:
+def list_summaries(
+    session: SessionDep, summary_group_id: SummaryGroupQuery = None
+) -> list[SummaryListItem]:
     rows = session.scalars(
-        select(Summary).where(_succeeded()).order_by(Summary.created_at.desc(), Summary.id.desc())
+        select(Summary)
+        .where(_succeeded(), _group_is(summary_group_id, with_deleted=True))
+        .order_by(Summary.created_at.desc(), Summary.id.desc())
     )
     return [_list_item(session, s) for s in rows]
 
@@ -206,17 +244,25 @@ def get_summary_config() -> SummaryConfig:
 
 
 @router.get("/latest", response_model=SummaryDetail)
-def get_latest_summary(session: SessionDep) -> SummaryDetail:
-    latest = _latest_id(session)
+def get_latest_summary(
+    session: SessionDep, summary_group_id: SummaryGroupQuery = None
+) -> SummaryDetail:
+    _check_group(session, summary_group_id)
+    latest = _latest_id(session, summary_group_id)
     if latest is None:
         raise HTTPException(status_code=404, detail="サマリがありません")
     return _detail(session, session.get(Summary, latest))
 
 
-def _latest_job(session: Session) -> AiJob | None:
-    return session.scalar(
-        select(AiJob).where(AiJob.kind == JOB_KIND).order_by(AiJob.id.desc()).limit(1)
-    )
+def _latest_job(session: Session, summary_group_id: int | None) -> AiJob | None:
+    """指定グループの直近のサマリ生成ジョブ（入力に summary_group_id が無いジョブは「その他」）。"""
+    for job in session.scalars(
+        select(AiJob).where(AiJob.kind == JOB_KIND).order_by(AiJob.id.desc())
+    ):
+        input_data = job.input if isinstance(job.input, dict) else {}
+        if input_data.get("summary_group_id") == summary_group_id:
+            return job
+    return None
 
 
 def _job_period(job: AiJob) -> tuple[datetime, datetime] | None:
@@ -239,10 +285,16 @@ def _generation_state(
     period = _job_period(job)
     count = None
     if period:
+        input_data = job.input if isinstance(job.input, dict) else {}
+        feed_ids = resolve_summary_group_feeds(session, input_data.get("summary_group_id"))
         count = session.scalar(
             select(func.count())
             .select_from(Article)
-            .where(Article.published_at >= period[0], Article.published_at < period[1])
+            .where(
+                Article.published_at >= period[0],
+                Article.published_at < period[1],
+                Article.feed_id.in_(feed_ids),
+            )
         )
     common = {
         "job_id": job.id,
@@ -264,23 +316,30 @@ def _generation_state(
 
 
 @router.get("/generation", response_model=GenerationState)
-def get_generation(session: SessionDep, dismissed: int | None = None) -> GenerationState:
+def get_generation(
+    session: SessionDep, summary_group_id: SummaryGroupQuery = None, dismissed: int | None = None
+) -> GenerationState:
     """直近のサマリ生成ジョブの状態。失敗を閉じた場合は `dismissed` にそのジョブIDを渡す。"""
-    return _generation_state(session, _latest_job(session), dismissed)
+    return _generation_state(session, _latest_job(session, summary_group_id), dismissed)
 
 
 @router.post("/generate", response_model=GenerationState)
-def generate_summary(request: Request, session: SessionDep) -> GenerationState:
+def generate_summary(
+    request: Request, session: SessionDep, summary_group_id: SummaryGroupQuery = None
+) -> GenerationState:
     """今すぐサマリを生成するジョブを起動する。生成中のジョブがあればそれを返す。
 
     対象期間は、直近のサマリの終端（無ければ設定の周期ぶん前）から現在まで。
     """
-    job = _latest_job(session)
+    _check_group(session, summary_group_id)
+    job = _latest_job(session, summary_group_id)
     if job is not None and job.status in (STATUS_PENDING, STATUS_RUNNING):
         return _generation_state(session, job, None)
 
     end = datetime.now(UTC)
-    last_end = session.scalar(select(func.max(Summary.period_end)).where(_succeeded()))
+    last_end = session.scalar(
+        select(func.max(Summary.period_end)).where(_succeeded(), _group_is(summary_group_id))
+    )
     if last_end is not None and _as_utc(last_end) < end:
         start = _as_utc(last_end)
     else:
@@ -288,7 +347,11 @@ def generate_summary(request: Request, session: SessionDep) -> GenerationState:
     has_articles = session.scalar(
         select(func.count())
         .select_from(Article)
-        .where(Article.published_at >= start, Article.published_at < end)
+        .where(
+            Article.published_at >= start,
+            Article.published_at < end,
+            Article.feed_id.in_(resolve_summary_group_feeds(session, summary_group_id)),
+        )
     )
     if not has_articles:
         raise HTTPException(
@@ -297,7 +360,13 @@ def generate_summary(request: Request, session: SessionDep) -> GenerationState:
         )
 
     job = enqueue_job(
-        session, JOB_KIND, {"period_start": start.isoformat(), "period_end": end.isoformat()}
+        session,
+        JOB_KIND,
+        {
+            "period_start": start.isoformat(),
+            "period_end": end.isoformat(),
+            "summary_group_id": summary_group_id,
+        },
     )
     runner = getattr(request.app.state, "ai_runner", None)
     if runner is not None:

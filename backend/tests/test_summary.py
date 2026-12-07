@@ -11,6 +11,8 @@ from deep_tracker.db import (
     Article,
     Feed,
     Summary,
+    SummaryGroup,
+    SummaryGroupMember,
     create_db_engine,
     make_session_factory,
     upgrade_db,
@@ -142,3 +144,53 @@ def test_job_handler_success_and_failure(factory):
         job = s.get(AiJob, bad)
         assert job.status == "failed"
         assert "不正" in job.error
+
+
+def test_group_summary_uses_only_group_feeds(factory):
+    with factory() as s:
+        a, b, _old = add_articles(s)
+        other = Feed(name="other", url="https://example.com/other")
+        s.add(other)
+        s.flush()
+        c = Article(feed=other, guid="c", title="C", published_at=START + timedelta(days=3))
+        s.add(c)
+        group = SummaryGroup(name="AI")
+        s.add(group)
+        s.flush()
+        s.add(SummaryGroupMember(summary_group_id=group.id, feed_id=other.id))
+        s.commit()
+        ids = {"a": a.id, "b": b.id, "c": c.id}
+
+        provider = MockProvider(output([ids["c"]]))
+        grouped = generate_summary(s, provider, START, END, group.id)
+        assert grouped.summary_group_id == group.id
+        assert [x.id for x in grouped.articles] == [ids["c"]]
+        prompt, payload = provider.calls[0]
+        assert "「AI」カテゴリ" in prompt
+        assert [x["id"] for x in json.loads(payload)] == [ids["c"]]
+
+        # 「その他」は、どのグループにも属さないフィードの記事だけ
+        provider = MockProvider(output([ids["a"], ids["b"]]))
+        others = generate_summary(s, provider, START, END)
+        assert others.summary_group_id is None
+        assert {x["id"] for x in json.loads(provider.calls[0][1])} == {ids["a"], ids["b"]}
+        assert "カテゴリ" not in provider.calls[0][0]
+
+
+def test_job_handler_group_input(factory):
+    with factory() as s:
+        add_articles(s)
+        group = SummaryGroup(name="Empty")
+        s.add(group)
+        s.commit()
+        payload = {
+            "period_start": START.isoformat(),
+            "period_end": END.isoformat(),
+            "summary_group_id": group.id,
+        }
+        job = enqueue_job(s, "summary", payload).id
+    handlers = {"summary": make_summary_handler(factory)}
+    assert AIJobRunner(factory, MockProvider(output([1])), handlers).run_next()
+    with factory() as s:
+        # 対象フィードに記事が無いグループは生成しない
+        assert s.get(AiJob, job).result["summary_id"] is None
