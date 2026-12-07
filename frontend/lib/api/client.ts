@@ -11,6 +11,7 @@ import type {
   FeedbackList,
   FeedbackState,
   FeedbackValue,
+  FeedConflict,
   FeedGroup,
   FetchResult,
   GenerationState,
@@ -23,6 +24,7 @@ import type {
   RecommendationStatus,
   SummaryConfig,
   SummaryDetail,
+  SummaryGroup,
   SummaryListItem,
   UnreadCounts,
 } from "./types";
@@ -36,6 +38,8 @@ export class ApiError extends Error {
     // fetch_failed のとき: http_status / timeout / connect と、HTTPステータス
     readonly reason?: string,
     readonly httpStatus?: number | null,
+    // feed_conflict のとき: 重複したフィードと登録先のサマリ用グループ
+    readonly conflicts?: FeedConflict[],
   ) {
     super(message);
   }
@@ -50,6 +54,11 @@ function toParams(query: Record<string, unknown>): string {
   return qs ? `?${qs}` : "";
 }
 
+/** サマリ用グループのクエリ。null・未指定は「その他」 */
+function groupQuery(summaryGroupId?: number | null): string {
+  return toParams({ summary_group_id: summaryGroupId ?? undefined });
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
     ...init,
@@ -59,6 +68,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let code: string | undefined;
     let reason: string | undefined;
     let httpStatus: number | null | undefined;
+    let conflicts: FeedConflict[] | undefined;
     let message = `API error: ${res.status} ${path}`;
     try {
       const body = await res.json();
@@ -66,12 +76,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       if (typeof body?.detail?.reason === "string") reason = body.detail.reason;
       if (typeof body?.detail?.http_status === "number")
         httpStatus = body.detail.http_status;
+      if (Array.isArray(body?.detail?.conflicts))
+        conflicts = body.detail.conflicts as FeedConflict[];
       if (typeof body?.detail?.message === "string")
         message = body.detail.message;
     } catch {
       // 本文なし・JSON以外はステータスのみで扱う
     }
-    throw new ApiError(res.status, message, code, reason, httpStatus);
+    throw new ApiError(
+      res.status,
+      message,
+      code,
+      reason,
+      httpStatus,
+      conflicts,
+    );
   }
   if (res.status === 204) {
     return undefined as T;
@@ -173,17 +192,47 @@ export const api = {
     }),
   getAiJob: (id: number) => request<AiJob>(`/ai-jobs/${id}`),
   getUnreadCounts: () => request<UnreadCounts>("/articles/unread-counts"),
-  listSummaries: () => request<SummaryListItem[]>("/summaries"),
+  listSummaries: (summaryGroupId?: number | null) =>
+    request<SummaryListItem[]>(`/summaries${groupQuery(summaryGroupId)}`),
   getSummary: (id: number) => request<SummaryDetail>(`/summaries/${id}`),
-  getLatestSummary: () => request<SummaryDetail>("/summaries/latest"),
+  getLatestSummary: (summaryGroupId?: number | null) =>
+    request<SummaryDetail>(`/summaries/latest${groupQuery(summaryGroupId)}`),
   getConfig: () => request<AppConfig>("/config"),
   getSummaryConfig: () => request<SummaryConfig>("/summaries/config"),
-  getGeneration: (dismissed?: number | null) =>
+  getGeneration: (dismissed?: number | null, summaryGroupId?: number | null) =>
     request<GenerationState>(
-      `/summaries/generation${dismissed ? `?dismissed=${dismissed}` : ""}`,
+      `/summaries/generation${toParams({
+        summary_group_id: summaryGroupId ?? undefined,
+        dismissed: dismissed || undefined,
+      })}`,
     ),
-  generateSummary: () =>
-    request<GenerationState>("/summaries/generate", { method: "POST" }),
+  generateSummary: (summaryGroupId?: number | null) =>
+    request<GenerationState>(
+      `/summaries/generate${groupQuery(summaryGroupId)}`,
+      { method: "POST" },
+    ),
+  listSummaryGroups: () => request<SummaryGroup[]>("/summary-groups"),
+  createSummaryGroup: (name: string) =>
+    request<SummaryGroup>("/summary-groups", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  renameSummaryGroup: (id: number, name: string) =>
+    request<SummaryGroup>(`/summary-groups/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+  deleteSummaryGroup: (id: number) =>
+    request<void>(`/summary-groups/${id}`, { method: "DELETE" }),
+  /** 登録しているフィードグループ・フィードをまとめて置き換える */
+  setSummaryGroupMembers: (
+    id: number,
+    members: { feed_group_ids: number[]; feed_ids: number[] },
+  ) =>
+    request<SummaryGroup>(`/summary-groups/${id}/members`, {
+      method: "PUT",
+      body: JSON.stringify(members),
+    }),
   listInterests: () => request<Interest[]>("/interests"),
   createInterest: (text: string) =>
     request<Interest>("/interests", {

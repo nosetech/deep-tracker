@@ -229,6 +229,50 @@ class SummaryArticle(Base):
     )
 
 
+class SummaryGroup(Base):
+    """サマリ用グループ。グループごとにサマリを生成する。GUIで管理するデータ。"""
+
+    __tablename__ = "summary_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    members: Mapped[list["SummaryGroupMember"]] = relationship(
+        back_populates="summary_group", passive_deletes=True
+    )
+
+
+class SummaryGroupMember(Base):
+    """サマリ用グループの登録内容。フィードグループか単体フィードのどちらか一方を登録する。
+
+    同じフィードグループ・フィードは1つのサマリ用グループにしか登録できない（UNIQUE）。
+    """
+
+    __tablename__ = "summary_group_members"
+    __table_args__ = (
+        CheckConstraint(
+            "(feed_group_id IS NOT NULL AND feed_id IS NULL)"
+            " OR (feed_group_id IS NULL AND feed_id IS NOT NULL)",
+            name="target",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    summary_group_id: Mapped[int] = mapped_column(
+        ForeignKey("summary_groups.id", ondelete="CASCADE"), index=True
+    )
+    feed_group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("feed_groups.id", ondelete="CASCADE"), unique=True
+    )
+    feed_id: Mapped[int | None] = mapped_column(
+        ForeignKey("feeds.id", ondelete="CASCADE"), unique=True
+    )
+
+    summary_group: Mapped[SummaryGroup] = relationship(back_populates="members")
+
+
 class Summary(Base):
     __tablename__ = "summaries"
     __table_args__ = (Index("ix_summaries_period_start", "period_start"),)
@@ -241,6 +285,14 @@ class Summary(Base):
     body: Mapped[str | None] = mapped_column(Text)
     # pending / running / succeeded / failed
     status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
+    # NULL は「その他」（どのサマリ用グループにも属さないフィード）のサマリ
+    summary_group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("summary_groups.id", ondelete="SET NULL"), index=True
+    )
+    # 生成時のグループ名。グループを削除してもサマリを残し、元のグループ名を表示するために持つ。
+    # summary_group_id が NULL でこの値がある場合は「削除したグループのサマリ」
+    # （「その他」の履歴にだけ出す）
+    summary_group_name: Mapped[str | None] = mapped_column(String(255))
 
     articles: Mapped[list[Article]] = relationship(secondary="summary_articles")
 

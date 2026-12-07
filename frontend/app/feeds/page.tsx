@@ -16,6 +16,7 @@ import {
 } from "@/lib/feed-groups";
 import { FeedGroupSection } from "./_components/FeedGroupSection";
 import { FeedRow, formatInterval } from "./_components/FeedRow";
+import { SummaryGroupsSection } from "./_components/SummaryGroupsSection";
 
 const INTERVAL_OPTIONS = [15, 30, 60, 180, 360, 720, 1440];
 
@@ -488,7 +489,9 @@ export default function FeedsPage() {
               ? "このフィードはすでに登録されています。"
               : err.code === "group_not_found"
                 ? GROUP_NOT_FOUND
-                : (view?.message ?? "");
+                : err.code === "feed_conflict"
+                  ? `${err.message}。サマリ用グループの登録を見直してください。`
+                  : (view?.message ?? "");
         if (message) {
           setModal({ ...modal, err: message, errCode: view?.code });
           return;
@@ -741,6 +744,8 @@ export default function FeedsPage() {
           })}
         </div>
       )}
+
+      {feeds && <SummaryGroupsSection feeds={feeds} feedGroups={groups} />}
 
       {modal && (
         <div

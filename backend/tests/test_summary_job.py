@@ -10,7 +10,10 @@ from deep_tracker.config.models import SummaryInterval
 from deep_tracker.db import (
     Article,
     Feed,
+    FeedGroup,
     Summary,
+    SummaryGroup,
+    SummaryGroupMember,
     create_db_engine,
     make_session_factory,
     upgrade_db,
@@ -118,9 +121,8 @@ def test_generates_once_per_period(env):
     session, settings = env
     provider, notifier = MockProvider(), FakeNotifier()
     first = run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
-    assert first is not None
-    assert first.status == "succeeded"
-    assert run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier) is None
+    assert [x.status for x in first] == ["succeeded"]
+    assert run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier) == []
     assert provider.calls == 1
     assert notifier.sent == ["サマリを生成しました"]
 
@@ -158,8 +160,7 @@ def test_failed_summary_is_retried_on_next_run(env, caplog):
     provider = MockProvider()
     with caplog.at_level("INFO", logger="deep_tracker.jobs.summary"):
         result = run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
-    assert result is not None
-    assert result.status == "succeeded"
+    assert [x.status for x in result] == ["succeeded"]
     assert provider.calls == 1
     assert "再試行します" in caplog.text
     assert "生成済み" not in caplog.text
@@ -173,9 +174,7 @@ def test_retry_stops_after_max_failed_attempts(env, caplog):
             run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
     assert provider.calls == MAX_FAILED_ATTEMPTS
     with caplog.at_level("INFO", logger="deep_tracker.jobs.summary"):
-        assert (
-            run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier) is None
-        )
+        assert run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier) == []
     assert provider.calls == MAX_FAILED_ATTEMPTS
     assert "失敗したため、再試行せずスキップします" in caplog.text
     assert "生成済み" not in caplog.text
@@ -217,3 +216,114 @@ def test_topic_titles_tolerate_malformed_body():
     assert _topic_titles(Summary(body='{"topics": [{"title": "<!channel>"}]}')) == [
         "&lt;!channel&gt;"
     ]
+
+
+def _add_feed_with_article(session, name, guid, group=None):
+    feed = Feed(name=name, url=f"https://example.com/{guid}", group=group)
+    session.add(feed)
+    session.flush()
+    session.add(
+        Article(
+            feed=feed,
+            guid=guid,
+            title=name,
+            content="c",
+            url=f"https://example.com/{guid}/a",
+            published_at=datetime(2026, 1, 7, tzinfo=UTC),
+        )
+    )
+    session.commit()
+    return feed
+
+
+@pytest.fixture
+def grouped(env):
+    """その他のフィード f、AI（x を直接登録）、Cloud（フィードグループ経由で y）。"""
+    session, settings = env
+    x = _add_feed_with_article(session, "x", "x")
+    fg = FeedGroup(name="cloud-feeds")
+    session.add(fg)
+    session.flush()
+    _add_feed_with_article(session, "y", "y", group=fg)
+    ai = SummaryGroup(name="AI", position=1)
+    cloud = SummaryGroup(name="Cloud", position=2)
+    session.add_all([ai, cloud])
+    session.flush()
+    session.add_all(
+        [
+            SummaryGroupMember(summary_group_id=ai.id, feed_id=x.id),
+            SummaryGroupMember(summary_group_id=cloud.id, feed_group_id=fg.id),
+        ]
+    )
+    session.commit()
+    return session, settings, ai, cloud
+
+
+def test_generates_per_group_and_others(grouped):
+    session, settings, ai, cloud = grouped
+    provider, notifier = MockProvider(), FakeNotifier()
+    result = run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
+    assert provider.calls == 3
+    assert [s.summary_group_id for s in result] == [None, ai.id, cloud.id]
+    # 各サマリの元記事は、そのグループの対象フィードの記事だけ
+    assert [[a.feed.name for a in s.articles] for s in result] == [["f"], ["x"], ["y"]]
+    assert notifier.sent == [
+        "サマリを生成しました",
+        "サマリを生成しました（AI）",
+        "サマリを生成しました（Cloud）",
+    ]
+
+
+def test_group_skip_and_failure_limit_are_per_group(grouped):
+    session, settings, ai, cloud = grouped
+
+    class FailForAi(MockProvider):
+        def generate(self, prompt, *, system_prompt=None, input_text=None):
+            if "「AI」カテゴリ" in prompt:
+                self.calls += 1
+                raise AIError("失敗")
+            return super().generate(prompt, system_prompt=system_prompt, input_text=input_text)
+
+    notifier = FakeNotifier()
+    for _ in range(MAX_FAILED_ATTEMPTS):
+        with pytest.raises(AIError):
+            run_scheduled_summary(session, FailForAi(), settings, now=NOW, notifier=notifier)
+    # AI が失敗しても、その他と Cloud は1回目で生成され、以降はスキップされる
+    statuses = {(s.summary_group_id, s.status) for s in session.scalars(select(Summary)).all()}
+    assert statuses == {(None, "succeeded"), (cloud.id, "succeeded"), (ai.id, "failed")}
+    assert notifier.sent.count("サマリの生成に失敗しました（AI）") == MAX_FAILED_ATTEMPTS
+    # 上限に達したグループは再試行されず、例外にもならない
+    provider = FailForAi()
+    assert run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier) == []
+    assert provider.calls == 0
+
+
+def test_group_without_articles_is_not_generated(grouped):
+    session, settings, ai, cloud = grouped
+    empty = SummaryGroup(name="Empty", position=3)
+    session.add(empty)
+    session.commit()
+    provider = MockProvider()
+    run_scheduled_summary(session, provider, settings, now=NOW, notifier=FakeNotifier())
+    assert provider.calls == 3
+    assert empty.id not in {s.summary_group_id for s in session.scalars(select(Summary))}
+
+
+def test_deleted_group_summary_does_not_block_others(grouped):
+    """削除したグループのサマリ（名前だけ残っている）は、「その他」の生成済み判定に含めない。"""
+    session, settings, ai, cloud = grouped
+    start, end = summary_period(settings.summary.interval, NOW)
+    session.add(
+        Summary(
+            period_start=start,
+            period_end=end,
+            status="succeeded",
+            summary_group_id=None,
+            summary_group_name="Deleted",
+        )
+    )
+    session.commit()
+    result = run_scheduled_summary(
+        session, MockProvider(), settings, now=NOW, notifier=FakeNotifier()
+    )
+    assert [s.summary_group_id for s in result] == [None, ai.id, cloud.id]
