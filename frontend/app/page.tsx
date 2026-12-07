@@ -188,7 +188,10 @@ export default function SummaryPage() {
   // サマリ用グループ。0件のときは切り替えUIを出さず、従来どおり「その他」だけを表示する
   const [sgroups, setSgroups] = useState<SummaryGroup[]>([]);
   const [allFeeds, setAllFeeds] = useState<Feed[]>([]);
-  const [tab, setTab] = useState<string>(OTHER_KEY);
+  // 選択中のタブ。null（未選択）の間は、名前順で先頭のグループ（無ければ「その他」）を表示する
+  const [tab, setTab] = useState<string | null>(null);
+  // 最初に表示するタブを決めるため、サマリ用グループを取得し終えるまでサマリは取得しない
+  const [groupsReady, setGroupsReady] = useState(false);
   const activeTab = useMemo(() => resolveTab(sgroups, tab), [sgroups, tab]);
   const groupId = useMemo(() => tabGroupId(activeTab), [activeTab]);
   const sortedGroups = useMemo(() => sortSummaryGroups(sgroups), [sgroups]);
@@ -220,6 +223,15 @@ export default function SummaryPage() {
   }, []);
 
   useEffect(() => {
+    void api
+      .listSummaryGroups()
+      .then(setSgroups)
+      .catch(() => {})
+      .finally(() => setGroupsReady(true));
+  }, []);
+
+  useEffect(() => {
+    if (!groupsReady) return;
     const gen = ++generationRef.current;
     const keep = keepRef.current;
     keepRef.current = null;
@@ -253,7 +265,7 @@ export default function SummaryPage() {
       }
       setLoaded(true);
     })();
-  }, [dismissed, groupId, reloadKey]);
+  }, [dismissed, groupId, reloadKey, groupsReady]);
 
   // 生成中は状態を定期的に確認し、完了したらサマリを読み直す
   const running = generation?.state === "running";

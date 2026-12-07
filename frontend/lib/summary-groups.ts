@@ -58,14 +58,22 @@ export function otherFeeds<F extends FeedLike, G extends SummaryGroupLike>(
   return feeds.filter((f) => ownerOf(groups, f, null, feeds) === null);
 }
 
-/** 保存済みのタブが存在しなければ「その他」にする。グループが無いときは常に「その他」 */
+/**
+ * 表示するタブを決める。選択中のタブが有効ならそれ、無効（未選択・削除済み）なら
+ * 名前順で先頭のグループ。グループが無いときは「その他」。
+ */
 export function resolveTab(
-  groups: { id: number }[],
+  groups: { id: number; name: string }[],
   tab: string | null,
 ): string {
-  return tab !== null && groups.some((g) => String(g.id) === tab)
-    ? tab
-    : OTHER_KEY;
+  if (tab === OTHER_KEY && groups.length === 0) return OTHER_KEY;
+  if (
+    tab !== null &&
+    (tab === OTHER_KEY || groups.some((g) => String(g.id) === tab))
+  )
+    return tab;
+  const first = sortSummaryGroups(groups)[0];
+  return first ? String(first.id) : OTHER_KEY;
 }
 
 export function tabGroupId(tab: string): number | null {

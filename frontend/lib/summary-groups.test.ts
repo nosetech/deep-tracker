@@ -47,7 +47,11 @@ test("グループは名前順に並べる", () => {
 
 test("存在しないタブは「その他」に戻す", () => {
   assert.equal(resolveTab([cloud], "1"), "1");
-  assert.equal(resolveTab([cloud], "9"), "other");
+  assert.equal(resolveTab([cloud, dev], "other"), "other");
+  // 未選択・削除済みのタブは、名前順で先頭のグループにする
+  assert.equal(resolveTab([dev, cloud], null), "1");
+  assert.equal(resolveTab([cloud, dev], "9"), "1");
+  assert.equal(resolveTab([], null), "other");
   assert.equal(resolveTab([], "1"), "other");
   assert.equal(tabGroupId("other"), null);
   assert.equal(tabGroupId("2"), 2);
