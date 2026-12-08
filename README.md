@@ -62,6 +62,8 @@ backend は `127.0.0.1:8700`、frontend は既定で `127.0.0.1`、ポートは 
 
 LAN内やtailnetの別デバイスから開く場合は、環境変数 `LAN_IP` または `TAILSCALE_IP`（どちらか一方）に待ち受けさせるIPを指定して起動する（例: `LAN_IP=192.168.0.10 scripts/start.sh`）。`0.0.0.0` では待ち受けない。認証がないため、リスクと手順を [docs/setup.md](docs/setup.md) で確認すること。
 
+`ps` で判別できるよう、プロセス名は既定で `deep-tracker-frontend` / `deep-tracker-backend` になる。`.env` の `FRONTEND_PROCESS_NAME` / `BACKEND_PROCESS_NAME` で変更できる（空文字なら従来の名前）。
+
 ## 使い方
 
 1. **フィードを登録する**: 左のメニューの「購読フィード」でRSSのURLを追加する。登録後すぐ取得され、以降は設定した間隔で取得される

@@ -82,6 +82,7 @@ frontend（`frontend/` で実行。npm）:
 - 記事の保存期間はデフォルト1年で、設定で変更可能。
 - LAN公開はデフォルトで `127.0.0.1`。LAN公開は環境変数 `LAN_IP` / `TAILSCALE_IP`（どちらか一方）で待ち受けIPを指定して有効化する（`0.0.0.0` は使わない）。
 - 既読/未読を記事単位で管理する。
+- プロセス名: backend / frontend は `ps` で判別できる名前（既定 `deep-tracker-backend` / `deep-tracker-frontend`）を設定する。変更は環境変数 `BACKEND_PROCESS_NAME` / `FRONTEND_PROCESS_NAME`（`.env` 可。「設定はYAMLのみ」とは別に、`LAN_IP` と同じ実行時の環境変数として扱う）。空文字は上書きしない、動作確認用は `-dev` 付き。frontend は `npm run` を経由せず node で next を直接起動し、`--require` は引数で渡す（`NODE_OPTIONS` は不可）。停止は名前で探さない。
 - RSSの取得は必ずバックエンド経由（CORS回避）。
 - 更新検知（RSSのないサイト）はMVPに含めない。別途開発する。
 

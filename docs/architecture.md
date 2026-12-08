@@ -113,6 +113,20 @@
 - 同じ DB ファイルを複数バージョンが同時に開かないこと。スキーマの異なるバージョンが同一DBを触るとマイグレーションが衝突するため、DBパスは必ずバージョンごとに分ける。
 - ポートが使用中の場合、起動時にエラーで終了する（自動で別ポートへ退避しない）。
 
+### プロセス名（#170）
+
+同じホストで他の Next.js / Python アプリと並ぶため、`ps` でどのアプリのプロセスか判別できる名前を設定する（Inkdrop「Claude Rule」の `process name rule`）。名前は環境変数で変えられ、`.env` にも書ける。
+
+| 対象 | 環境変数 | 既定 | 方式 |
+| ---- | -------- | ---- | ---- |
+| frontend | `FRONTEND_PROCESS_NAME` | `deep-tracker-frontend` | `scripts/set_process_title.cjs` を node の `--require`（引数）で事前読み込みし、`process.title` を固定する |
+| backend | `BACKEND_PROCESS_NAME` | `deep-tracker-backend` | `deep_tracker.procname`（`setproctitle`）を `main()` のログ設定直後で適用する |
+
+- 空文字は上書きしない。動作確認用インスタンスは末尾に `-dev` を付ける。定期ジョブ・ログローテータ・AI呼び出しの子プロセスは対象外。
+- frontend は `npm run` を経由せず node で next（`node_modules/next/dist/bin/next`）を直接起動する。経由すると PID ファイルに npm の PID が入り、`ps` の名前も `npm run ...` のままになるため。`NODE_ENV` は start モードで `production`、dev モードでは渡さない。
+- `--require` は `NODE_OPTIONS` ではなく引数で渡す。macOS では `process.title` の長さが元の argv の長さに限られ、短い `node server.js` に長い名前を設定すると `ps` に環境変数（Slack の URL など）が漏れるため。
+- 停止は PID ファイル（動作確認用は記録したPID・プロセスグループ）で行い、名前では探さない。動作確認用の frontend は、改名で環境変数の目印が `ps` から消えるため、名前を変えない bash を親にして記録する。
+
 ### DBバックアップ
 
 - `backend/deep_tracker/jobs/backup.py`（`python -m deep_tracker.jobs.backup`）を、launchd のジョブ `backup`（`scripts/backup-job.sh`）が毎日（既定3:00。`install HH:MM` で変更可）（`StartCalendarInterval`）に実行する。

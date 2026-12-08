@@ -3,7 +3,7 @@
      ログイン時に起動し、終了したら再起動する（RunAtLoad / KeepAlive）。
 
      通常は scripts/service.sh install がこのファイルから plist を生成・登録する
-     （__INSTANCE__ / __DEPLOY_ROOT__ / __PATH__ などの置換と、LAN_IP / TAILSCALE_IP の
+     （__INSTANCE__ / __DEPLOY_ROOT__ / __PATH__ / __PROCESS_NAME__ などの置換と、LAN_IP / TAILSCALE_IP の
      EnvironmentVariables への追加も行う）。手順は docs/setup.md を参照。
 
      Label に instance（設定ファイルの instance）を含めるため、
@@ -20,6 +20,8 @@
         <string>exec "$@" &gt; &gt;(cd "__DEPLOY_ROOT__/backend" &amp;&amp; exec "__DEPLOY_ROOT__/backend/.venv/bin/python" -m deep_tracker.log_rotator --path "__DEPLOY_ROOT__/logs/frontend.log") 2&gt;&amp;1</string>
         <string>deep-tracker-frontend</string>
         <string>__NODE__</string>
+        <string>--require</string>
+        <string>__DEPLOY_ROOT__/scripts/set_process_title.cjs</string>
         <string>__DEPLOY_ROOT__/frontend/node_modules/next/dist/bin/next</string>
         <string>start</string>
         <string>-H</string>
@@ -37,6 +39,9 @@
         <string>production</string>
         <key>BACKEND_URL</key>
         <string>__BACKEND_URL__</string>
+        <!-- ps に表示するプロセス名。空文字なら Next.js の名前のまま（--require は引数で渡す。NODE_OPTIONS ではない） -->
+        <key>PROCESS_TITLE</key>
+        <string>__PROCESS_NAME__</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>

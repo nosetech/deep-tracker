@@ -2,23 +2,59 @@
 # start.sh / stop.sh 等の共通処理。source して使う。
 DEPLOY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# 展開先ルートの .env から LAN_IP / TAILSCALE_IP を読み込む（frontend の公開先IP）。
-# シェルで既に指定されている環境変数が優先される。書式は KEY=VALUE（# 始まりの行は無視、値は引用符で囲んでもよい）
+# 展開先ルートの .env から LAN_IP / TAILSCALE_IP（frontend の公開先IP）と
+# FRONTEND_PROCESS_NAME / BACKEND_PROCESS_NAME（プロセス名）を読み込む。
+# シェルで既に指定されている環境変数が優先される。書式は KEY=VALUE（# 始まりの行は無視、値は引用符で囲んでもよい）。
+# *_PROCESS_NAME は空文字の指定に意味がある（上書きしない）ため、空でも未設定と区別して取り込む
 load_env() {
     local f="$DEPLOY_ROOT/.env" line key val
     [[ -f "$f" ]] || return 0
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line#"${line%%[![:space:]]*}"}"
-        [[ "$line" =~ ^(LAN_IP|TAILSCALE_IP)=(.*)$ ]] || continue
+        [[ "$line" =~ ^(LAN_IP|TAILSCALE_IP|FRONTEND_PROCESS_NAME|BACKEND_PROCESS_NAME)=(.*)$ ]] || continue
         key="${BASH_REMATCH[1]}"
         val="${BASH_REMATCH[2]}"
         val="${val%"${val##*[![:space:]]}"}"
         val="${val#[\"\']}"
         val="${val%[\"\']}"
-        if [[ -n "$val" && -z "${!key:-}" ]]; then
+        if [[ "$key" == *_PROCESS_NAME ]]; then
+            [[ -z "${!key+x}" ]] && export "$key=$val"
+        elif [[ -n "$val" && -z "${!key:-}" ]]; then
             export "$key=$val"
         fi
     done <"$f"
+    return 0
+}
+
+# frontend の既定のプロセス名（backend の既定名は deep_tracker/procname.py）
+DEFAULT_FRONTEND_PROCESS_NAME="deep-tracker-frontend"
+
+# frontend のプロセス名を標準出力へ出す。未設定なら既定名、空文字なら空（上書きしない）。
+# 引数: [サフィックス]（動作確認用は -dev。名前が空のときは付けない）
+# sed や ps で扱いやすいよう、使える文字は英数字と . _ - のみ
+frontend_process_name() {
+    local name="${FRONTEND_PROCESS_NAME-$DEFAULT_FRONTEND_PROCESS_NAME}"
+    if [[ ! "$name" =~ ^[A-Za-z0-9._-]*$ ]]; then
+        echo "FRONTEND_PROCESS_NAME には英数字と . _ - のみ使えます: $name" >&2
+        return 1
+    fi
+    [[ -n "$name" ]] && name="$name${1:-}"
+    printf '%s' "$name"
+}
+
+# frontend を node で直接起動するコマンドを FRONTEND_CMD（配列）に組み立てる。
+# npm run 経由だと PID ファイルに npm の PID が入り、ps の名前も npm のままになるため使わない。
+# --require は NODE_OPTIONS ではなく引数で渡す（macOS では process.title の長さが元の argv の長さに限られ、
+# 短い `node server.js` に長い名前を設定すると ps に環境変数が漏れるため。引数で渡すと argv が十分長くなる）。
+# 引数: 開発用なら start | dev（配布版は引数なし）。呼び出し元で PROCESS_TITLE を環境変数に渡す
+build_frontend_cmd() {
+    FRONTEND_CMD=(node --require "$DEPLOY_ROOT/scripts/set_process_title.cjs")
+    if is_standalone; then
+        FRONTEND_CMD+=(server.js)
+    else
+        FRONTEND_CMD+=("$DEPLOY_ROOT/frontend/node_modules/next/dist/bin/next" "$1"
+            -H "$FRONTEND_HOST" -p "$FRONTEND_PORT")
+    fi
 }
 
 # 配布版（frontend が Next.js の standalone ビルド済みで展開されている）か
@@ -131,20 +167,28 @@ start_frontend() {
     if [[ -n "$FRONTEND_PUBLIC" ]]; then
         dev_origins="${dev_origins:+$dev_origins,}$FRONTEND_HOST"
     fi
+    local title
+    title="$(frontend_process_name)" || exit 1
     if is_standalone; then
         # 配布版: Next.js の standalone 出力を node で直接起動する（利用者側の npm / ビルドは不要）
+        build_frontend_cmd
         (
             cd "$DEPLOY_ROOT/frontend" || exit 1
             NODE_ENV=production HOSTNAME="$FRONTEND_HOST" PORT="$FRONTEND_PORT" BACKEND_URL="$backend_url" \
-                nohup node server.js > >(rotate_to frontend.log) 2>&1 &
+                PROCESS_TITLE="$title" \
+                nohup "${FRONTEND_CMD[@]}" > >(rotate_to frontend.log) 2>&1 &
             echo $! >"$(pid_file frontend)"
         )
     else
+        # 開発用: next の CLI を node で直接起動する（start は本番ビルド、dev は NODE_ENV を渡さない）
+        build_frontend_cmd "$MODE"
+        local node_env=(env -u NODE_ENV)
+        [[ "$MODE" == start ]] && node_env=(env NODE_ENV=production)
         (
             cd "$DEPLOY_ROOT/frontend" || exit 1
             FRONTEND_HOST="$FRONTEND_HOST" FRONTEND_PORT="$FRONTEND_PORT" BACKEND_URL="$backend_url" \
-                ALLOWED_DEV_ORIGINS="${ALLOWED_DEV_ORIGINS:-$dev_origins}" \
-                nohup npm run "$MODE" > >(rotate_to frontend.log) 2>&1 &
+                ALLOWED_DEV_ORIGINS="${ALLOWED_DEV_ORIGINS:-$dev_origins}" PROCESS_TITLE="$title" \
+                nohup "${node_env[@]}" "${FRONTEND_CMD[@]}" > >(rotate_to frontend.log) 2>&1 &
             echo $! >"$(pid_file frontend)"
         )
     fi
