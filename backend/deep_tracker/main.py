@@ -77,6 +77,7 @@ def main() -> None:
     from deep_tracker.config.dev import is_dev_mode
     from deep_tracker.db import upgrade_db
     from deep_tracker.logging_config import configure_logging
+    from deep_tracker.procname import apply_process_name
 
     try:
         settings = get_settings()
@@ -89,6 +90,8 @@ def main() -> None:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     else:
         configure_logging("backend.log", retention_days=settings.logging.retention_days)
+    # ログ設定の後に呼ぶ（setproctitle 未インストールの警告をログに残すため）
+    apply_process_name()
     upgrade_db(settings)
     # バックエンドは常に 127.0.0.1 に bind する（LAN公開はフロントのみ）
     uvicorn.run(

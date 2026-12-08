@@ -12,6 +12,8 @@
 # 環境変数: LAN_IP | TAILSCALE_IP  frontend を待ち受けさせるIP（install 時の値を plist に固定する）
 #                                 展開先ルートの .env にも書ける（シェルの環境変数が優先）
 #           DEEP_TRACKER_CONFIG  設定ファイルのパス（指定時は install 時の値を plist に固定する）
+#           FRONTEND_PROCESS_NAME | BACKEND_PROCESS_NAME  ps に表示するプロセス名（.env にも書ける。
+#                                 未設定は deep-tracker-frontend / deep-tracker-backend、空文字は従来の名前。install 時の値を plist に固定する）
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -68,7 +70,7 @@ need_tool() {
 }
 
 install_service() {
-    local svc="$1" path="$2" node="$3" backend_url="$4"
+    local svc="$1" path="$2" node="$3" backend_url="$4" frontend_name="$5"
     local plist
     plist="$(plist_path "$svc")"
     sed -e "s|__INSTANCE__|${INSTANCE}|g" \
@@ -78,13 +80,14 @@ install_service() {
         -e "s|__FRONTEND_HOST__|${FRONTEND_HOST}|g" \
         -e "s|__FRONTEND_PORT__|${FRONTEND_PORT}|g" \
         -e "s|__BACKEND_URL__|${backend_url}|g" \
+        -e "s|__PROCESS_NAME__|${frontend_name}|g" \
         "$DEPLOY_ROOT/scripts/com.nosetech.deep-tracker.$svc.plist.example" >"$plist"
     # 配布版は standalone 出力を node で直接起動する（next の CLI は同梱されない）
-    # （ProgramArguments は [bash, -c, script, $0, node, <next>, start, -H, host, -p, port]）
+    # （ProgramArguments は [bash, -c, script, $0, node, --require, <script>, <next>, start, -H, host, -p, port]）
     if [[ "$svc" == frontend ]] && is_standalone; then
         local i
-        for i in 10 9 8 7 6 5; do plutil -remove "ProgramArguments.$i" "$plist"; done
-        plutil -insert ProgramArguments.5 -string "${DEPLOY_ROOT}/frontend/server.js" "$plist"
+        for i in 12 11 10 9 8 7; do plutil -remove "ProgramArguments.$i" "$plist"; done
+        plutil -insert ProgramArguments.7 -string "${DEPLOY_ROOT}/frontend/server.js" "$plist"
         plutil -insert EnvironmentVariables.PORT -string "$FRONTEND_PORT" "$plist"
         plutil -insert EnvironmentVariables.HOSTNAME -string "$FRONTEND_HOST" "$plist"
     fi
@@ -96,6 +99,10 @@ install_service() {
             plutil -insert "EnvironmentVariables.$var" -string "${!var}" "$plist"
         fi
     done
+    # backend のプロセス名も同様に固定する（未設定なら既定名を使うため入れない。空文字は「上書きしない」として入れる）
+    if [[ "$svc" == backend && -n "${BACKEND_PROCESS_NAME+x}" ]]; then
+        plutil -insert "EnvironmentVariables.BACKEND_PROCESS_NAME" -string "$BACKEND_PROCESS_NAME" "$plist"
+    fi
     plutil -lint "$plist" >/dev/null
 }
 
@@ -130,8 +137,9 @@ install)
     BACKEND_URL="${BACKEND_URL:-http://127.0.0.1:$BACKEND_PORT}"
     # 更新のため、登録済みなら一度外す
     bootout_all >/dev/null
+    FRONTEND_NAME="$(frontend_process_name)" || exit 1
     for svc in "${SERVICES[@]}"; do
-        install_service "$svc" "$SERVICE_PATH" "$NODE_BIN" "$BACKEND_URL"
+        install_service "$svc" "$SERVICE_PATH" "$NODE_BIN" "$BACKEND_URL" "$FRONTEND_NAME"
     done
     bootstrap_all
     echo "登録しました: backend http://127.0.0.1:$BACKEND_PORT / frontend http://$FRONTEND_HOST:$FRONTEND_PORT"

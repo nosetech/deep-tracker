@@ -39,7 +39,7 @@ cp config/config.yaml.example config/config.yaml
 | `translation.enabled` / `translation.max_per_fetch` | 日本語以外の新着記事を取得時にAIで日本語へ自動翻訳するか（既定 `true`）と、1回の取得で自動翻訳する件数の上限（既定20）。`false` でも記事詳細の「日本語に翻訳」から手動で翻訳できます |
 | `recommend.*` | おすすめ（記事のAI採点）の有効/無効（既定 `true`）、採点対象の期間（`window_days`、既定14日）、1回の取得後に自動採点する件数の上限（`max_per_fetch`、既定50）、1回のAI呼び出しで採点する記事数（`batch_size`、既定10）、おすすめとして表示するスコアの下限（`min_score`、既定60）。変更はアプリの再起動で反映されます |
 
-### 画面の公開先IP（`.env`）
+### 画面の公開先IP・プロセス名（`.env`）
 
 既定では画面は `127.0.0.1`（このマシンからのみ）で待ち受けます。別の端末から見る場合は `.env` を作成します。
 
@@ -51,10 +51,13 @@ cp .env.example .env
 |---|---|
 | `LAN_IP` | 同一LAN内の別端末からアクセスする場合に、自機のLAN IPを指定する |
 | `TAILSCALE_IP` | Tailscale 経由でアクセスする場合に、自機の Tailscale IP（`tailscale ip -4`）を指定する |
+| `FRONTEND_PROCESS_NAME` | `ps` に表示する frontend のプロセス名（既定 `deep-tracker-frontend`。空文字なら従来の `next-server` のまま） |
+| `BACKEND_PROCESS_NAME` | `ps` に表示する backend のプロセス名（既定 `deep-tracker-backend`。空文字なら従来の `python` のまま） |
 
 - `LAN_IP` と `TAILSCALE_IP` は同時に指定できません（起動時にエラーになります）。どちらも未指定なら `127.0.0.1` です。`0.0.0.0` では待ち受けません
 - シェルで同名の環境変数を指定した場合は、そちらが優先されます
 - backend は常に `127.0.0.1` で待ち受けます（ブラウザは frontend の `/api/*` 経由でアクセスします）
+- プロセス名は `ps -axo pid,comm,command` で確認できます。使える文字は英数字と `.` `_` `-` のみで、変更は再起動で反映されます。既存の venv では `(cd backend && uv sync --frozen)` の再実行が必要です（未実行でも backend は従来の名前（`python`）のまま起動し、ログに警告が出ます）
 
 > **リスク**: 本アプリに認証はありません。`LAN_IP` / `TAILSCALE_IP` を指定すると、そのネットワーク（LAN / tailnet）に接続できる全員が購読フィードの閲覧・追加・削除などを行えます。信頼できるネットワーク内に限り、インターネットへ直接公開（ポート開放など）しないでください。
 
@@ -83,7 +86,7 @@ scripts/service.sh stop      # 停止（plist は残る）
 scripts/service.sh uninstall # 登録を解除
 ```
 
-- `LAN_IP` / `TAILSCALE_IP` は `install` 時の値が plist に固定されます。変えるときは `.env` を直して `install` を再実行してください
+- `LAN_IP` / `TAILSCALE_IP` / `FRONTEND_PROCESS_NAME` / `BACKEND_PROCESS_NAME` は `install` 時の値が plist に固定されます。変えるときは `.env` を直して `install` を再実行してください
 - `scripts/start.sh` と `service.sh` は同時には使えません（二重起動を防ぐため、片方が動いていると拒否されます。個別の `{backend,frontend}_start.sh` も同様です）
 
 ## 4. 定期実行ジョブの登録
@@ -147,5 +150,5 @@ cd deep-tracker-<新version>
 | `frontend/` | Next.js のビルド済み出力（`node server.js` で起動） |
 | `config/` | `config.yaml.example`（実ファイル `config.yaml` は利用者が作成） |
 | `scripts/` | 起動・停止、常時起動、定期ジョブ、マイグレーションのスクリプト |
-| `.env.example` | 画面の公開先IPのサンプル |
+| `.env.example` | 画面の公開先IP・プロセス名のサンプル |
 | `VERSION` | このtarballのバージョン |

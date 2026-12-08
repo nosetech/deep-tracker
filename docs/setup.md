@@ -7,6 +7,8 @@ frontend の待ち受けアドレスは環境変数 `LAN_IP` / `TAILSCALE_IP`、
 
 `LAN_IP` / `TAILSCALE_IP` は、シェルの環境変数のほか、展開先ルートの `.env`（`KEY=VALUE` 形式。サンプルは配布物の `.env.example`）にも書ける。`.env` は `scripts/start.sh` / `scripts/service.sh` が読み込み、シェルで指定済みの環境変数が優先される。`.env` は `.gitignore` 対象。
 
+プロセス名（`ps` でどのアプリか判別するため）は `.env` の `FRONTEND_PROCESS_NAME` / `BACKEND_PROCESS_NAME` で変えられる。未設定なら `deep-tracker-frontend` / `deep-tracker-backend`、空文字なら従来の名前（`next-server` / `python`）のまま。使える文字は英数字と `. _ -` のみ。動作確認用インスタンス（`scripts/dev-instance.sh`）は末尾に `-dev` が付く。停止は従来どおりPIDファイルで行い、名前では探さない（`pkill` / `killall` は使わない）。backend の名前反映には `setproctitle` が必要なため、既存の環境では `cd backend && uv sync` を再実行する（未実行でも従来の名前で起動し、ログに警告が出る）。確認は `ps -axo pid,comm,command`。
+
 tarball での配布・更新（`dist/SETUP.md`、`dist/scripts/migrate.sh`）とリリース手順は `CONTRIBUTING.md` を参照。
 
 ```bash
@@ -56,7 +58,7 @@ scripts/service.sh install     # LAN公開する場合は LAN_IP=192.168.0.10 sc
 
 - frontend が未ビルドなら先にビルドする。`backend/.venv/bin/python` と `node` を直接起動し、`nohup` / PIDファイルは使わない
 - ジョブ名は `com.nosetech.deep-tracker.<instance>.{backend,frontend}`（instance ごとに別サービス）
-- `LAN_IP` / `TAILSCALE_IP` / `DEEP_TRACKER_CONFIG` は launchd に渡らないため、**install 時の値が plist に固定される**。変えるときは値を指定して `install` を再実行する
+- `LAN_IP` / `TAILSCALE_IP` / `DEEP_TRACKER_CONFIG` / `FRONTEND_PROCESS_NAME` / `BACKEND_PROCESS_NAME` は launchd に渡らないため、**install 時の値が plist に固定される**。変えるときは値を指定して `install` を再実行する
 - `PATH` は install したシェルの値を引き継ぐ（`node` / `uv` / `claude` の場所のため）。`claude` が見つからない場合は `ai.command` に絶対パスを指定する
 - 再実行で更新できる。`scripts/start.sh` で起動中のときは、先に `scripts/stop.sh` が必要
 
