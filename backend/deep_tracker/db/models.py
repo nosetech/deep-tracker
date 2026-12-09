@@ -283,7 +283,7 @@ class Summary(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     # 生成前・失敗時は NULL
     body: Mapped[str | None] = mapped_column(Text)
-    # pending / running / succeeded / failed
+    # pending / running / succeeded / failed / rate_limited（利用制限で生成できなかった）
     status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
     # NULL は「その他」（どのサマリ用グループにも属さないフィード）のサマリ
     summary_group_id: Mapped[int | None] = mapped_column(

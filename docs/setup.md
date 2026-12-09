@@ -186,7 +186,7 @@ scripts/summary-job.sh install
 
 - ジョブ名は `com.nosetech.deep-tracker.<instance>.summary`（instance ごとに別ジョブ）
 - launchd は既定で3600秒ごとに起動する（`SUMMARY_TICK_SECONDS=1800 scripts/summary-job.sh install` で変更可）。
-  期間が終わった後の最初の起動で生成される。生成済みの期間は何もしない。失敗した期間は次回の起動で再試行する（3回連続で失敗したら止める）
+  期間が終わった後の最初の起動で生成される。生成済みの期間は何もしない。失敗した期間は次回の起動で再試行する（3回連続で失敗したら止める。利用制限は回数に数えない）
 - 操作（`uninstall` / `start` / `stop` / `status` / `run`）は `scripts/fetch-job.sh` と同じ
 - launchd 経由のジョブは `PATH` が `/usr/bin:/bin:/usr/sbin:/sbin` に限られ、`claude` が見つからない。`config/config.yaml` の `ai.command` に `which claude` の絶対パスを指定する（例: `command: /Users/<user>/.local/bin/claude`）
 
@@ -194,8 +194,9 @@ scripts/summary-job.sh install
 
 - 同じ期間のサマリが成功済み・実行中の場合は二重に生成しない
 - 対象期間に記事が無い場合は生成しない
-- 利用制限などでAI処理が失敗した場合は、`status=failed` のサマリを記録して終了する。その場では再試行せず、次回の起動で再試行する。同じ期間で3回連続して失敗したら、それ以降は再試行しない（ログに警告が出る）
-- 成功時は期間・トピック見出し・GUIへのリンクがSlack通知される（`slack.enabled: true` の場合）。失敗も通知されるが、`slack.notify_on_failure: false` で止められる
+- AI処理が失敗した場合は、`status=failed` のサマリを記録して終了する。その場では再試行せず、次回の起動で再試行する。同じ期間で3回連続して失敗したら、それ以降は再試行しない（ログに警告が出る）
+- AIの利用制限に達した場合は、`status=rate_limited` のサマリを記録し、残りのグループは呼び出さずに中断する。失敗回数には数えず、解除されるまで起動のたびに再試行する（対象は直近に完了した期間なので、次の期間に入ると前の期間は再試行しない）。ログは ERROR ではなく WARNING になる
+- 成功時は期間・トピック見出し・GUIへのリンクがSlack通知される（`slack.enabled: true` の場合）。失敗も通知されるが、`slack.notify_on_failure: false` で止められる。利用制限の通知は同じ期間につき1回だけ（解除予定を含む）。送信できなかった場合は次回の起動で再送する（通知済みの目印を兼ねる `rate_limited` の記録は、送れなければ残さない）
 - 通知内のリンクは `slack.base_url` があればそれを、なければ `LAN_IP` / `TAILSCALE_IP`（未指定なら `localhost`）と `frontend.port` から作る。launchd 経由のジョブには `LAN_IP` / `TAILSCALE_IP` が渡らないため、LAN公開時は `base_url` にアドレスを指定する
 - 多重起動は `<db.path の親>/summary.lock` で防ぐ
 
