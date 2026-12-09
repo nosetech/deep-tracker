@@ -13,7 +13,9 @@ from deep_tracker.logging_config import (
     JST,
     JstFormatter,
     JstMidnightRotatingFileHandler,
+    RedactingFilter,
     configure_logging,
+    redact,
 )
 
 
@@ -166,3 +168,68 @@ def test_retention_days_invalid(tmp_path, value):
 
 def test_unused_os_import():
     assert os  # noqa
+
+
+WEBHOOK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET"
+
+
+def _restore_root(saved):
+    root = logging.getLogger()
+    for h in root.handlers[:]:
+        root.removeHandler(h)
+        h.close()
+    for h in saved[0]:
+        root.addHandler(h)
+    root.setLevel(saved[1])
+
+
+def test_redact_slack_webhook_and_query_secrets():
+    assert redact(f"POST {WEBHOOK} 200") == "POST https://hooks.slack.com/services/*** 200"
+    assert redact("https://x.example/feed?id=1&api_key=abc123&t=2") == (
+        "https://x.example/feed?id=1&api_key=***&t=2"
+    )
+    assert redact("https://x.example/feed?page=2") == "https://x.example/feed?page=2"
+    assert redact("値 custom-secret-value", ["custom-secret-value"]) == "値 ***"
+
+
+def test_filter_redacts_args_and_exception():
+    f = RedactingFilter(["custom-secret-value"])
+    try:
+        raise ValueError(f"failed {WEBHOOK}")
+    except ValueError:
+        import sys
+
+        rec = logging.LogRecord("x", logging.ERROR, "", 0, "url=%s", (WEBHOOK,), sys.exc_info())
+    f.filter(rec)
+    assert "SECRET" not in rec.getMessage()
+    assert "SECRET" not in rec.exc_text
+
+
+def test_httpx_request_log_does_not_leak_webhook(tmp_path):
+    import httpx
+
+    root = logging.getLogger()
+    saved = root.handlers[:], root.level
+    try:
+        configure_logging("t.log", retention_days=3, log_dir=tmp_path, secrets=[WEBHOOK])
+        transport = httpx.MockTransport(lambda req: httpx.Response(200))
+        with httpx.Client(transport=transport) as client:
+            client.post(WEBHOOK, json={})
+        # 子ロガー経由で直接出た場合も伏せられる（多層防御）
+        logging.getLogger("other").warning("posting to %s", WEBHOOK)
+        for h in root.handlers:
+            h.flush()
+        text = (tmp_path / "t.log").read_text(encoding="utf-8")
+        assert "SECRETSECRET" not in text
+        assert "posting to ***" in text
+        assert "HTTP Request" not in text  # httpx の INFO は出ない
+        assert logging.getLogger("httpx").level == logging.WARNING
+    finally:
+        _restore_root(saved)
+
+
+def test_filter_masks_webhook_pattern_without_configured_secret():
+    f = RedactingFilter()
+    rec = logging.LogRecord("x", logging.INFO, "", 0, "to %s", (WEBHOOK,), None)
+    f.filter(rec)
+    assert rec.getMessage() == "to https://hooks.slack.com/services/***"

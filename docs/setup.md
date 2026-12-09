@@ -140,6 +140,8 @@ DBを分けていれば互いに干渉しない。
 
 ## 6. ログ
 
+秘匿情報はログに残さない。`httpx` / `httpcore` のINFO（リクエストURLを出す）は止め、さらにログのハンドラで Slack Webhook URL・設定済みの `slack.webhook_url`・URLクエリの認証情報（`token` / `key` / `secret` / `password` / `auth` / `sig` を含むキーの値）を `***` に置換する。
+
 | ファイル | 内容 |
 |---|---|
 | `logs/fetch.log` | バッチの実行結果。1回ごとに「有効・対象・新規記事・失敗」の件数と、失敗したフィードのURL・原因を記録する |
