@@ -27,6 +27,7 @@ import type {
   SummaryGroup,
   SummaryListItem,
   UnreadCounts,
+  RecommendationUnreadCount,
 } from "./types";
 
 // ブラウザは常に Next.js 経由（/api/* → backend へ中継）でアクセスする
@@ -275,6 +276,8 @@ export const api = {
     }),
   listRecommendations: (query: RecommendationQuery) =>
     request<RecommendationList>(`/recommendations${toParams(query)}`),
+  getRecommendationUnreadCount: () =>
+    request<RecommendationUnreadCount>("/recommendations/unread-count"),
   getRecommendationStatus: () =>
     request<RecommendationStatus>("/recommendations/status"),
   /** 再計算を開始する（バックグラウンドのジョブ）。状態は getRecommendationStatus で確認する */

@@ -273,6 +273,8 @@ export default function RecommendPage() {
           setStatus(st);
           if (isRescoreRunning(st) || !watching.current) return;
           watching.current = false;
+          // 採点結果が変わるので、ナビの未読おすすめ件数を取り直す
+          refreshShell();
           if (st.rescore_status === "failed") {
             toast(
               st.rescore_rate_limited
@@ -309,7 +311,10 @@ export default function RecommendPage() {
       }
     }
     try {
-      setStatus(await api.getRecommendationStatus());
+      const st = await api.getRecommendationStatus();
+      setStatus(st);
+      // 状態を取る前に終わった再計算は、上のポーリングでは検知できない
+      if (!isRescoreRunning(st)) refreshShell();
     } catch {
       // 状態が取れなくても、次の操作で取り直す
     } finally {

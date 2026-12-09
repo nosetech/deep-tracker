@@ -57,6 +57,7 @@
 
 - `frontend/lib/tab-unread.ts` に件数の書式・ファビコンSVG・ポーリング制御を純粋関数として置き、`components/useUnreadCount.ts` のフックから使う。
 - 未読件数は `GET /api/articles/unread-counts` を60秒間隔（`UNREAD_POLL_INTERVAL_MS`）でポーリングする。`hidden` でも継続し、`visibilitychange` で `visible` に戻ったときと `SHELL_REFRESH_EVENT` で即時再取得する。
+- ナビの「おすすめ」の件数（未読のおすすめ記事の件数）は `GET /api/recommendations/unread-count`（応答 `{"total": N}`）を同じ仕組み・同じタイミングでポーリングする。下限（`recommend.min_score`）と対象期間（`recommend.window_days`）はサーバー側の設定から決め、画面の絞り込み条件は反映しない。おすすめが無効の場合と、興味情報もフィードバックも無い場合は0件。おすすめ画面は再計算の完了を検知したときにも `SHELL_REFRESH_EVENT` を送る。タイトルとファビコンには反映しない。
 - タイトルは `document.title` の先頭の件数をクライアント側で付け替え、`<title>` を `MutationObserver` で監視してページ遷移後も再適用する。
 - ファビコンは未読があるとき、`app/icon.svg` と同じ図形に右上のドットを重ねたSVGを `data:` URL で `<link rel="icon">` に追加し、既存のiconは無効化する。0件で元に戻す。
 
