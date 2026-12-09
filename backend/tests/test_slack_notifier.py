@@ -110,3 +110,26 @@ def test_gui_url_uses_base_url(tmp_path):
     cfg = tmp_path / "config.yaml"
     cfg.write_text("slack: {base_url: 'http://nas.local:3700/'}\n", encoding="utf-8")
     assert gui_url(load_settings(cfg), "/") == "http://nas.local:3700/"
+
+
+def test_notify_does_not_log_webhook_url(tmp_path):
+    """成功時の httpx INFO ログを含め、ログファイルに Webhook URL が残らない。"""
+    from deep_tracker.logging_config import configure_logging
+
+    root = logging.getLogger()
+    saved = root.handlers[:], root.level
+    try:
+        configure_logging("s.log", retention_days=1, log_dir=tmp_path)
+        settings = make_settings(tmp_path)
+        client = make_client(lambda r: httpx.Response(200))
+        assert SlackNotifier(settings, client=client).notify("t") is True
+        for h in root.handlers:
+            h.flush()
+        assert "SECRETTOKEN" not in (tmp_path / "s.log").read_text(encoding="utf-8")
+    finally:
+        for h in root.handlers[:]:
+            root.removeHandler(h)
+            h.close()
+        for h in saved[0]:
+            root.addHandler(h)
+        root.setLevel(saved[1])

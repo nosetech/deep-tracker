@@ -6,7 +6,9 @@ backend / frontend / 定期バッチの全ログで共通。`TimedRotatingFileHa
 
 import logging
 import logging.handlers
+import re
 import sys
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -16,6 +18,59 @@ JST = timezone(timedelta(hours=9))
 
 # uvicorn は独自のハンドラを持つため、ルートへ流す（ハンドラは外す）
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+# 標準で INFO にリクエストURL（Slack Webhook URL など）を出力するサードパーティのロガー
+_NOISY_LOGGERS = ("httpx", "httpcore")
+
+MASK = "***"
+_SLACK_WEBHOOK_RE = re.compile(r"https://hooks\.slack\.com/services/[^\s\"'<>)\]]+")
+# フィードURLのクエリに付きうる認証情報（キー名で判定し、値だけ伏せる）
+_SECRET_QUERY_RE = re.compile(
+    r"(?i)([?&](?:[\w.-]*(?:token|key|secret|password|passwd|auth|sig|signature)[\w.-]*)=)[^&\s\"'<>)\]]+"
+)
+
+
+def redact(text: str, secrets: Iterable[str] = ()) -> str:
+    """ログ文字列の秘匿情報（Webhook URL・設定済みの秘匿値・URLクエリの認証情報）を伏せる。"""
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, MASK)
+    text = _SLACK_WEBHOOK_RE.sub(f"https://hooks.slack.com/services/{MASK}", text)
+    return _SECRET_QUERY_RE.sub(rf"\1{MASK}", text)
+
+
+class RedactingFilter(logging.Filter):
+    """メッセージ・引数・例外文字列に含まれる秘匿情報を伏せる。
+
+    ハンドラに付ける（ロガーに付けると子ロガーのレコードに効かないため）。
+    """
+
+    def __init__(self, secrets: Iterable[str] = ()) -> None:
+        super().__init__()
+        self._secrets = tuple(s for s in secrets if s)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = redact(record.getMessage(), self._secrets)
+        record.args = None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = redact(record.exc_text, self._secrets)
+        if record.stack_info:
+            record.stack_info = redact(record.stack_info, self._secrets)
+        return True
+
+
+def _configured_secrets() -> list[str]:
+    """設定にある秘匿値（Slack Webhook URL）。設定が読めなくてもログ設定は止めない。"""
+    try:
+        from deep_tracker.config import get_settings
+
+        url = get_settings().slack.webhook_url
+    except Exception:  # noqa: BLE001
+        return []
+    return [str(url)] if url is not None else []
 
 
 class JstFormatter(logging.Formatter):
@@ -68,6 +123,7 @@ def configure_logging(
     log_dir: Path = LOG_DIR,
     console: bool = False,
     level: int = logging.INFO,
+    secrets: Iterable[str] | None = None,
 ) -> None:
     """ルートロガーを、日次ローテーションのファイルハンドラ（と任意でコンソール）に設定する。
 
@@ -88,11 +144,17 @@ def configure_logging(
     for existing in root.handlers[:]:
         root.removeHandler(existing)
         existing.close()
+    redactor = RedactingFilter(_configured_secrets() if secrets is None else secrets)
     for h in handlers:
         h.setFormatter(fmt)
+        h.addFilter(redactor)
         root.addHandler(h)
 
     for name in _UVICORN_LOGGERS:
         lg = logging.getLogger(name)
         lg.handlers.clear()
         lg.propagate = True
+
+    # リクエストURLをINFOで出すため、Webhook URL などが平文でログに残るのを止める
+    for name in _NOISY_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
