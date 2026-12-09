@@ -4,6 +4,8 @@
 0時区切り。週次は月曜始まり）を対象にサマリを生成する。起動は頻繁でよく、同一期間のサマリが
 成功済み・実行中の場合は何もしない。失敗した場合はその場では再試行せず、次回の起動で再試行する。
 同一期間で `MAX_FAILED_ATTEMPTS` 回連続して失敗したら、それ以降は再試行しない。
+利用制限（RateLimitError）は失敗回数に数えず、残りのグループを呼び出さずに中断する。
+解除されるまで起動のたびに再試行し、通知は同一期間につき1回だけ行う。
 サマリ用グループがあれば「その他」とグループごとに順番に生成し、判定・失敗上限もグループごとに行う。
 """
 
@@ -17,7 +19,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from deep_tracker.ai import AIProvider, create_provider
+from deep_tracker.ai import AIProvider, RateLimitError, create_provider
 from deep_tracker.config import ConfigError, Settings, get_settings
 from deep_tracker.config.models import SummaryInterval
 from deep_tracker.db import (
@@ -35,6 +37,7 @@ from deep_tracker.jobs.fetch import (
 from deep_tracker.logging_config import configure_logging
 from deep_tracker.notify.slack import SlackNotifier
 from deep_tracker.summary import generate_summary
+from deep_tracker.summary.service import STATUS_RATE_LIMITED
 
 logger = logging.getLogger("deep_tracker.jobs.summary")
 
@@ -150,6 +153,22 @@ def _should_generate(
     return True
 
 
+def _was_rate_limited(session: Session, start: datetime, end: datetime) -> bool:
+    """この期間のサマリが、以前の起動で利用制限に当たっているか（グループは問わない）。"""
+    return (
+        session.scalar(
+            select(Summary.id)
+            .where(
+                Summary.period_start == start,
+                Summary.period_end == end,
+                Summary.status == STATUS_RATE_LIMITED,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def run_scheduled_summary(
     session: Session,
     provider: AIProvider,
@@ -166,6 +185,9 @@ def run_scheduled_summary(
     status=failed のサマリを残して他のグループの生成を続け、最後に最初の例外を再送出する。
     失敗したサマリは次回の呼び出しで再試行し、同一期間・グループで
     MAX_FAILED_ATTEMPTS 回失敗したら止める。
+
+    利用制限はどのグループにも共通なため、当たった時点で残りのグループを中断する。
+    失敗回数には数えない。他の失敗が先にあればその例外を、なければ RateLimitError を送出する。
     """
     now = now or datetime.now().astimezone()
     start, end = summary_period(settings.summary.interval, now)
@@ -176,6 +198,7 @@ def run_scheduled_summary(
     ]
     generated: list[Summary] = []
     first_error: Exception | None = None
+    already_rate_limited = _was_rate_limited(session, start, end)
     for group in groups:
         if not _should_generate(session, start, end, group):
             continue
@@ -184,6 +207,17 @@ def run_scheduled_summary(
             summary = generate_summary(
                 session, provider, start, end, group.id if group is not None else None
             )
+        except RateLimitError as e:
+            # 時間が経てば回復するため、ERROR ではなく WARNING で記録する
+            logger.warning("利用制限のためサマリ（%s）の生成を中断します: %s", label, e)
+            if settings.slack.notify_on_failure and not already_rate_limited:
+                notifier.notify(
+                    "利用制限のためサマリの生成を中断しました",
+                    f"期間: {start:%Y-%m-%d}〜{end:%Y-%m-%d}\n{e}\n"
+                    "解除されるまで定期実行のたびに再試行します（この期間の通知は今回のみです）",
+                )
+            first_error = first_error or e
+            break
         except Exception as e:
             logger.exception("サマリ（%s）の生成に失敗しました", label)
             if settings.slack.notify_on_failure:
@@ -236,6 +270,9 @@ def main(argv: list[str] | None = None) -> int:
                 engine.dispose()
     except AlreadyRunningError:
         logger.info("別のバッチが実行中のためスキップしました")
+        return 0
+    except RateLimitError:
+        logger.warning("利用制限のためサマリの定期実行を中断しました。次回の起動で再試行します")
         return 0
     except Exception:
         # 失敗は summaries.status=failed と本ログに記録済み。自動リトライはしない

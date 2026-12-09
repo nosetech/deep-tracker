@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from deep_tracker.ai import AIError, AIProvider, AIResult
+from deep_tracker.ai import AIError, AIProvider, AIResult, RateLimitError
 from deep_tracker.config import load_settings
 from deep_tracker.config.models import SummaryInterval
 from deep_tracker.db import (
@@ -20,6 +20,7 @@ from deep_tracker.db import (
 )
 from deep_tracker.jobs.summary import (
     MAX_FAILED_ATTEMPTS,
+    main,
     next_summary_run,
     run_scheduled_summary,
     summary_period,
@@ -38,7 +39,7 @@ class MockProvider(AIProvider):
     def generate(self, prompt, *, system_prompt=None, input_text=None):
         self.calls += 1
         if self.fail:
-            raise AIError("利用制限に達しました")
+            raise AIError("失敗しました")
         ids = [a["id"] for a in json.loads(input_text)]
         body = {"overview": "o", "topics": [{"title": "t", "summary": "s", "article_ids": ids}]}
         return AIResult(text=json.dumps(body))
@@ -327,3 +328,82 @@ def test_deleted_group_summary_does_not_block_others(grouped):
         session, MockProvider(), settings, now=NOW, notifier=FakeNotifier()
     )
     assert [s.summary_group_id for s in result] == [None, ai.id, cloud.id]
+
+
+class RateLimitedProvider(MockProvider):
+    def generate(self, prompt, *, system_prompt=None, input_text=None):
+        self.calls += 1
+        raise RateLimitError("You've hit your limit · resets 11:30am (Asia/Tokyo)")
+
+
+def test_rate_limit_does_not_consume_attempts(env):
+    session, settings = env
+    provider, notifier = RateLimitedProvider(), FakeNotifier()
+    for _ in range(MAX_FAILED_ATTEMPTS + 1):
+        with pytest.raises(RateLimitError):
+            run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
+    assert provider.calls == MAX_FAILED_ATTEMPTS + 1
+    assert {s.status for s in session.scalars(select(Summary))} == {"rate_limited"}
+    # 通知は期間につき1回だけで、解除予定を含む
+    assert notifier.sent == ["利用制限のためサマリの生成を中断しました"]
+    assert "resets 11:30am" in notifier.bodies[0]
+    result = run_scheduled_summary(
+        session, MockProvider(), settings, now=NOW, notifier=FakeNotifier()
+    )
+    assert [x.status for x in result] == ["succeeded"]
+
+
+def test_rate_limit_stops_remaining_groups(grouped):
+    session, settings, ai, cloud = grouped
+    provider = RateLimitedProvider()
+    with pytest.raises(RateLimitError):
+        run_scheduled_summary(session, provider, settings, now=NOW, notifier=FakeNotifier())
+    assert provider.calls == 1
+
+
+def test_earlier_error_is_raised_even_if_rate_limited_later(grouped):
+    session, settings, ai, cloud = grouped
+
+    class FailThenLimit(RateLimitedProvider):
+        def generate(self, prompt, *, system_prompt=None, input_text=None):
+            if self.calls == 0:
+                self.calls += 1
+                raise AIError("失敗")
+            return super().generate(prompt, system_prompt=system_prompt, input_text=input_text)
+
+    provider, notifier = FailThenLimit(), FakeNotifier()
+    with pytest.raises(AIError, match="失敗"):
+        run_scheduled_summary(session, provider, settings, now=NOW, notifier=notifier)
+    assert provider.calls == 2
+    assert notifier.sent == [
+        "サマリの生成に失敗しました",
+        "利用制限のためサマリの生成を中断しました",
+    ]
+
+
+def test_rate_limit_notification_can_be_disabled(env, tmp_path):
+    session, _ = env
+    cfg = tmp_path / "off.yaml"
+    cfg.write_text("slack: {notify_on_failure: false}\n", encoding="utf-8")
+    notifier = FakeNotifier()
+    with pytest.raises(RateLimitError):
+        run_scheduled_summary(
+            session, RateLimitedProvider(), load_settings(cfg), now=NOW, notifier=notifier
+        )
+    assert notifier.sent == []
+
+
+def test_main_treats_rate_limit_as_warning(env, monkeypatch, caplog):
+    _, settings = env
+    module = "deep_tracker.jobs.summary"
+
+    def raise_rate_limit(*args, **kwargs):
+        raise RateLimitError("limit")
+
+    monkeypatch.setattr(f"{module}.get_settings", lambda: settings)
+    monkeypatch.setattr(f"{module}.configure_logging", lambda *a, **k: None)
+    monkeypatch.setattr(f"{module}.run_scheduled_summary", raise_rate_limit)
+    with caplog.at_level("INFO", logger=module):
+        assert main([]) == 0
+    assert "利用制限のため" in caplog.text
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
