@@ -5,7 +5,7 @@
 成功済み・実行中の場合は何もしない。失敗した場合はその場では再試行せず、次回の起動で再試行する。
 同一期間で `MAX_FAILED_ATTEMPTS` 回連続して失敗したら、それ以降は再試行しない。
 利用制限（RateLimitError）は失敗回数に数えず、残りのグループを呼び出さずに中断する。
-解除されるまで起動のたびに再試行し、通知は同一期間につき1回だけ行う。
+次の期間に入るまで起動のたびに再試行し、通知は同一期間につき1回だけ届ける（送信失敗は再送）。
 サマリ用グループがあれば「その他」とグループごとに順番に生成し、判定・失敗上限もグループごとに行う。
 """
 
@@ -169,6 +169,19 @@ def _was_rate_limited(session: Session, start: datetime, end: datetime) -> bool:
     )
 
 
+def _discard_rate_limited(session: Session, start: datetime, end: datetime) -> None:
+    """この期間の利用制限の記録を消す。通知を届けられなかったとき、次回の起動で再送するため。"""
+    for summary in session.scalars(
+        select(Summary).where(
+            Summary.period_start == start,
+            Summary.period_end == end,
+            Summary.status == STATUS_RATE_LIMITED,
+        )
+    ):
+        session.delete(summary)
+    session.commit()
+
+
 def run_scheduled_summary(
     session: Session,
     provider: AIProvider,
@@ -211,11 +224,15 @@ def run_scheduled_summary(
             # 時間が経てば回復するため、ERROR ではなく WARNING で記録する
             logger.warning("利用制限のためサマリ（%s）の生成を中断します: %s", label, e)
             if settings.slack.notify_on_failure and not already_rate_limited:
-                notifier.notify(
+                delivered = notifier.notify(
                     "利用制限のためサマリの生成を中断しました",
                     f"期間: {start:%Y-%m-%d}〜{end:%Y-%m-%d}\n{e}\n"
-                    "解除されるまで定期実行のたびに再試行します（この期間の通知は今回のみです）",
+                    "次の期間に入るまで、定期実行のたびに再試行します"
+                    "（この期間の利用制限の通知は今回のみです）",
                 )
+                # 記録は通知済みの目印を兼ねる。届かなければ残さない
+                if not delivered:
+                    _discard_rate_limited(session, start, end)
             first_error = first_error or e
             break
         except Exception as e:
@@ -272,7 +289,9 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("別のバッチが実行中のためスキップしました")
         return 0
     except RateLimitError:
-        logger.warning("利用制限のためサマリの定期実行を中断しました。次回の起動で再試行します")
+        logger.warning(
+            "利用制限のためサマリの定期実行を中断しました。次の期間に入るまでは再試行します"
+        )
         return 0
     except Exception:
         # 失敗は summaries.status=failed と本ログに記録済み。自動リトライはしない

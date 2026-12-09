@@ -224,7 +224,7 @@ config/
 | period_start / period_end | datetime   | 対象期間                                       |
 | created_at                | datetime   | 生成日時                                       |
 | body                      | text NULL  | 本文。生成前・失敗時は NULL                    |
-| status                    | text       | `pending` / `running` / `succeeded` / `failed` |
+| status                    | text       | `pending` / `running` / `succeeded` / `failed` / `rate_limited` |
 
 `body` には `{"overview": 総評, "topics": [{"title", "summary", "article_ids"}]}` のJSONを保存する（トピックごとの元記事は `article_ids`）。対象期間に記事が0件の場合はサマリを生成しない。AIの出力が不正な場合は `status=failed`、利用制限で生成できない場合は `status=rate_limited`（定期実行の失敗回数に数えない）で記録する。プロンプトは `backend/deep_tracker/summary/prompts/summary.md`。
 

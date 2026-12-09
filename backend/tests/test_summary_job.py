@@ -407,3 +407,21 @@ def test_main_treats_rate_limit_as_warning(env, monkeypatch, caplog):
         assert main([]) == 0
     assert "利用制限のため" in caplog.text
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+def test_rate_limit_notification_is_resent_until_delivered(env):
+    session, settings = env
+
+    class FailingNotifier(FakeNotifier):
+        def notify(self, title, body=None, path=None):
+            super().notify(title, body, path)
+            return False
+
+    failing, working = FailingNotifier(), FakeNotifier()
+    for notifier in (failing, working, working):
+        with pytest.raises(RateLimitError):
+            run_scheduled_summary(
+                session, RateLimitedProvider(), settings, now=NOW, notifier=notifier
+            )
+    assert len(failing.sent) == 1
+    assert len(working.sent) == 1
