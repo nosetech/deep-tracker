@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from deep_tracker.api.articles import (
     SORT_KEY,
+    ArticleFilter,
     ArticleNeighbor,
     ArticleSummary,
     FilterDep,
@@ -20,6 +21,7 @@ from deep_tracker.api.articles import (
 from deep_tracker.api.deps import get_session
 from deep_tracker.config import get_settings
 from deep_tracker.db import AiJob, Article, ArticleRecommendation, Feed
+from deep_tracker.db.models import utcnow
 from deep_tracker.jobs.ai_jobs import (
     STATUS_FAILED,
     STATUS_PENDING,
@@ -67,6 +69,10 @@ class RecommendationList(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class RecommendationUnreadCount(BaseModel):
+    total: int
 
 
 class RecommendationStatus(BaseModel):
@@ -212,6 +218,34 @@ def get_status(session: SessionDep) -> RecommendationStatus:
         rescore_rate_limited=rescore.rate_limited,
         rescore_reset_text=rescore.reset_text,
     )
+
+
+@router.get("/unread-count", response_model=RecommendationUnreadCount)
+def get_unread_count(session: SessionDep) -> RecommendationUnreadCount:
+    """未読のおすすめ記事の件数（ナビのバッジ用）。
+
+    条件は、絞り込みを既定にしたおすすめ一覧の未読件数と同じ（下限 `recommend.min_score` 以上、
+    直近 `recommend.window_days` 日。古いスコアも数える）。おすすめが無効の場合と、興味情報も
+    フィードバックも無い場合は、一覧が出ないので0件。
+    """
+    settings = get_settings().recommend
+    if not settings.enabled or current_context_hash(session) is None:
+        return RecommendationUnreadCount(total=0)
+    flt = ArticleFilter(
+        unread_only=True,
+        since=utcnow() - timedelta(days=settings.window_days),
+        # Query() の既定値を持つ引数は、直接呼ぶ場合は明示する
+        group_id=None,
+        until=None,
+        q=None,
+    )
+    total = session.scalar(
+        select(func.count())
+        .select_from(Article)
+        .join(ArticleRecommendation, ArticleRecommendation.article_id == Article.id)
+        .where(*flt.conditions(), ArticleRecommendation.score >= settings.min_score)
+    )
+    return RecommendationUnreadCount(total=total or 0)
 
 
 @router.get("/{article_id}/neighbors", response_model=RecommendationNeighbors)

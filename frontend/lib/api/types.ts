@@ -45,6 +45,11 @@ export type UnreadCounts = {
   feeds: FeedUnreadCount[];
 };
 
+/** 未読のおすすめ記事の件数（ナビのバッジ用） */
+export type RecommendationUnreadCount = {
+  total: number;
+};
+
 export type FetchResult = {
   added: number;
   feed: Feed;

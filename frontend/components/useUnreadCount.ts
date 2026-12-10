@@ -8,14 +8,18 @@ import {
   faviconDataUrl,
 } from "@/lib/tab-unread";
 
-// 未読件数を取得し、定期ポーリングする。refreshKey が変わると即時に再取得する
-export function useUnreadCount(refreshKey: unknown): number {
-  const [unread, setUnread] = useState(0);
+// 件数を取得し、定期ポーリングする。refreshKey が変わると即時に再取得する。
+// fetchTotal はレンダーごとに作り直さない（モジュールの定数を渡す）
+function usePolledCount(
+  fetchTotal: () => Promise<number>,
+  refreshKey: unknown,
+): number {
+  const [count, setCount] = useState(0);
 
   useEffect(() => {
     const poller = createUnreadPoller({
-      fetchTotal: async () => (await api.getUnreadCounts()).total,
-      onChange: setUnread,
+      fetchTotal,
+      onChange: setCount,
       isVisible: () => document.visibilityState === "visible",
     });
     const onVisibility = () => poller.onVisibilityChange();
@@ -25,9 +29,23 @@ export function useUnreadCount(refreshKey: unknown): number {
       document.removeEventListener("visibilitychange", onVisibility);
       poller.stop();
     };
-  }, [refreshKey]);
+  }, [fetchTotal, refreshKey]);
 
-  return unread;
+  return count;
+}
+
+const fetchUnreadTotal = async () => (await api.getUnreadCounts()).total;
+const fetchRecommendUnreadTotal = async () =>
+  (await api.getRecommendationUnreadCount()).total;
+
+// 全体の未読件数
+export function useUnreadCount(refreshKey: unknown): number {
+  return usePolledCount(fetchUnreadTotal, refreshKey);
+}
+
+// 未読のおすすめ記事の件数
+export function useRecommendUnreadCount(refreshKey: unknown): number {
+  return usePolledCount(fetchRecommendUnreadTotal, refreshKey);
 }
 
 // タブのタイトル先頭の件数とファビコンのドットを、未読件数に合わせる

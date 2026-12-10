@@ -337,3 +337,64 @@ def test_articles_include_recommendation(client, session, feed):
     assert client.get(f"/api/articles/{plain.id}").json()["recommendation"] is None
     # 既存フィールドは変わらない
     assert detail["title"] == "Article 1" and "feedback" in detail and "newer" in detail
+
+
+def unread_count(client) -> int:
+    res = client.get("/api/recommendations/unread-count")
+    assert res.status_code == 200
+    return res.json()["total"]
+
+
+def add_recent(session, feed, n, score, days_ago=1, **kw) -> Article:
+    a = add_article(session, feed, n, score=score, **kw)
+    a.published_at = datetime.now(UTC) - timedelta(days=days_ago)
+    session.commit()
+    return a
+
+
+def test_unread_count_excludes_low_score_read_and_old(client, session, feed):
+    add_interest(session)
+    add_recent(session, feed, 1, score=60)
+    # 古いスコア（stale）も一覧に出るので数える
+    add_recent(session, feed, 2, score=90, ctx="old" * 10)
+    add_recent(session, feed, 3, score=59)
+    add_recent(session, feed, 4, score=90, is_read=True)
+    add_recent(session, feed, 5, score=90, days_ago=15)
+    add_recent(session, feed, 6, score=None)
+
+    assert unread_count(client) == 2
+
+
+def test_unread_count_uses_fetched_at_without_published_at(client, session, feed):
+    add_interest(session)
+    a = add_article(session, feed, 1, score=80)
+    a.published_at = None
+    a.fetched_at = datetime.now(UTC) - timedelta(days=1)
+    session.commit()
+
+    assert unread_count(client) == 1
+
+
+def test_unread_count_follows_read_state(client, session, feed):
+    add_interest(session)
+    a = add_recent(session, feed, 1, score=80)
+    assert unread_count(client) == 1
+
+    a.is_read = True
+    session.commit()
+    assert unread_count(client) == 0
+
+
+def test_unread_count_is_zero_without_interest(client, session, feed):
+    add_recent(session, feed, 1, score=80)
+
+    assert unread_count(client) == 0
+
+
+def test_unread_count_is_zero_when_disabled(client, session, feed, recommend_settings, monkeypatch):
+    add_interest(session)
+    add_recent(session, feed, 1, score=80)
+    disabled = recommend_settings.model_copy(update={"recommend": RecommendSettings(enabled=False)})
+    monkeypatch.setattr(api, "get_settings", lambda: disabled)
+
+    assert unread_count(client) == 0
