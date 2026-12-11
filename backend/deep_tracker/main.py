@@ -18,6 +18,7 @@ from deep_tracker.api import (
     recommendations,
     summaries,
     summary_groups,
+    summary_prompt,
 )
 from deep_tracker.api.deps import _session_factory
 
@@ -67,6 +68,7 @@ app.include_router(feed_groups.router, prefix="/api")
 app.include_router(articles.router, prefix="/api")
 app.include_router(summaries.router, prefix="/api")
 app.include_router(summary_groups.router, prefix="/api")
+app.include_router(summary_prompt.router, prefix="/api")
 app.include_router(interests.router, prefix="/api")
 app.include_router(feedbacks.router, prefix="/api")
 app.include_router(recommendations.router, prefix="/api")

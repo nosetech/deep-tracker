@@ -247,6 +247,25 @@ export type Interest = {
   updated_at: string;
 };
 
+/** サマリ作成プロンプト（基本部分）。ユーザーのデータとしてDBに保存する */
+export type SummaryPrompt = {
+  body: string;
+  /** 履歴が0件で、同梱のデフォルトを使っている */
+  is_default: boolean;
+  version_id: number | null;
+  updated_at: string | null;
+  default_body: string;
+  /** システムが固定で付与する出力形式の指示（読み取り専用） */
+  output_format: string;
+  max_length: number;
+};
+
+export type SummaryPromptVersion = {
+  id: number;
+  body: string;
+  created_at: string;
+};
+
 export type FeedbackValue = "interested" | "not_interested";
 
 /** 記事の現在のフィードバック */

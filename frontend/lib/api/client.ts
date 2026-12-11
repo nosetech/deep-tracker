@@ -23,6 +23,8 @@ import type {
   RecommendationQuery,
   RecommendationStatus,
   SummaryConfig,
+  SummaryPrompt,
+  SummaryPromptVersion,
   SummaryDetail,
   SummaryGroup,
   SummaryListItem,
@@ -234,6 +236,14 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(members),
     }),
+  getSummaryPrompt: () => request<SummaryPrompt>("/summary-prompt"),
+  saveSummaryPrompt: (body: string) =>
+    request<SummaryPrompt>("/summary-prompt", {
+      method: "PUT",
+      body: JSON.stringify({ body }),
+    }),
+  listSummaryPromptVersions: () =>
+    request<SummaryPromptVersion[]>("/summary-prompt/versions"),
   listInterests: () => request<Interest[]>("/interests"),
   createInterest: (text: string) =>
     request<Interest>("/interests", {

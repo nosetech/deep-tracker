@@ -35,6 +35,7 @@ function activeKey(pathname: string, fromRecommend = false): NavKey {
 }
 
 function screenTitle(pathname: string): string {
+  if (pathname.startsWith("/summary-prompt")) return "サマリのプロンプト";
   if (/^\/articles\/.+/.test(pathname)) return "記事";
   return NAV.find((n) => n.key === activeKey(pathname))!.label;
 }

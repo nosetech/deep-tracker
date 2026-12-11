@@ -227,7 +227,17 @@ config/
 | body                      | text NULL  | 本文。生成前・失敗時は NULL                    |
 | status                    | text       | `pending` / `running` / `succeeded` / `failed` / `rate_limited` |
 
-`body` には `{"overview": 総評, "topics": [{"title", "summary", "article_ids"}]}` のJSONを保存する（トピックごとの元記事は `article_ids`）。対象期間に記事が0件の場合はサマリを生成しない。AIの出力が不正な場合は `status=failed`、利用制限で生成できない場合は `status=rate_limited`（定期実行の失敗回数に数えない）で記録する。プロンプトは `backend/deep_tracker/summary/prompts/summary.md`。
+`body` には `{"overview": 総評, "topics": [{"title", "summary", "article_ids"}]}` のJSONを保存する（トピックごとの元記事は `article_ids`）。対象期間に記事が0件の場合はサマリを生成しない。AIの出力が不正な場合は `status=failed`、利用制限で生成できない場合は `status=rate_limited`（定期実行の失敗回数に数えない）で記録する。プロンプトは `backend/deep_tracker/summary/prompt.py` の `build_prompt` が「基本部分（DBの最新の版、無ければ同梱の `prompts/summary.md`）＋出力形式（`prompts/summary_format.md`、固定）＋サマリ用グループ別の指示」で組み立てる。
+
+**summary_prompt_versions**（サマリ作成プロンプトの基本部分の版。ユーザーがGUIで編集するデータ。設定ファイルでは扱わない）
+
+| カラム     | 型       | 説明                                                  |
+| ---------- | -------- | ----------------------------------------------------- |
+| id         | integer  | PK。版番号として表示する                              |
+| body       | text     | 基本部分の本文（前後の空白を除く。20,000文字以内）     |
+| created_at | datetime | 保存日時（UTC）                                       |
+
+追記のみで更新しない。最新の1件（`id` が最大）が有効な版で、0件のときは同梱のデフォルト（`summary.md`）を使う。保存後に件数が100件を超えたら古い版から削除する。出力形式（`summary_format.md`）は `parse_summary_output` が厳密に検証するため、編集の対象にせず常にシステムが付与する。API は `GET /api/summary-prompt`（現在の版・デフォルト・出力形式）、`PUT /api/summary-prompt`（新しい版を追加。空・上限超過は422、現行と同一は409）、`GET /api/summary-prompt/versions`（履歴、新しい順）。差分は画面側で計算する。
 
 **summary_articles**（サマリと元記事の関連。PK は `(summary_id, article_id)`）
 
