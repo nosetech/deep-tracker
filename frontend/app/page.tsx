@@ -174,6 +174,25 @@ function GenerateIcon() {
   );
 }
 
+function SlidersIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 7h9M17 7h3M4 17h4M12 17h8" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </svg>
+  );
+}
+
 export default function SummaryPage() {
   const router = useRouter();
   const toast = useToast();
@@ -432,14 +451,25 @@ export default function SummaryPage() {
     </button>
   );
 
+  const promptLink = (cls: string) => (
+    <Link href="/summary-prompt" className={cls}>
+      <SlidersIcon />
+      プロンプト設定
+    </Link>
+  );
+
   return (
     <div className={`sum-page${previewOpen ? " has-pv" : ""}`}>
       <div className="sum-main">
         <div className="sum-head">
           <h1 className="page-title sum-title">サマリ</h1>
+          {promptLink("sum-prompt-btn")}
           {generateButton("sum-gen-btn")}
         </div>
-        {generateButton("sum-gen-btn-m")}
+        <div className="sum-m-actions">
+          {generateButton("sum-gen-btn-m")}
+          {promptLink("sum-prompt-btn-m")}
+        </div>
 
         {sgroups.length > 0 && (
           <div className="sum-tabs-row">

@@ -297,6 +297,19 @@ class Summary(Base):
     articles: Mapped[list[Article]] = relationship(secondary="summary_articles")
 
 
+class SummaryPromptVersion(Base):
+    """サマリ作成プロンプト（基本部分）の版。設定ではなくGUIで管理するユーザーのデータ。
+
+    追記のみで更新しない。最新の1件が現在の有効版で、1件も無いときは同梱のデフォルトを使う。
+    """
+
+    __tablename__ = "summary_prompt_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class AiJob(Base):
     __tablename__ = "ai_jobs"
     __table_args__ = (Index("ix_ai_jobs_status_created_at", "status", "created_at"),)
