@@ -4,7 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "@/lib/api/client";
-import { useTabUnreadIndicator, useUnreadCount } from "./useUnreadCount";
+import {
+  useRecommendUnreadCount,
+  useTabUnreadIndicator,
+  useUnreadCount,
+} from "./useUnreadCount";
 import { ThemeToggle } from "./ThemeToggle";
 import { NAV, ICONS, type NavKey } from "./nav";
 import { Sidebar } from "./Sidebar";
@@ -31,6 +35,7 @@ function activeKey(pathname: string, fromRecommend = false): NavKey {
 }
 
 function screenTitle(pathname: string): string {
+  if (pathname.startsWith("/summary-prompt")) return "サマリのプロンプト";
   if (/^\/articles\/.+/.test(pathname)) return "記事";
   return NAV.find((n) => n.key === activeKey(pathname))!.label;
 }
@@ -80,6 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [refreshTick, setRefreshTick] = useState(0);
   const unread = useUnreadCount(`${pathname}:${refreshTick}`);
   useTabUnreadIndicator(unread);
+  const recUnread = useRecommendUnreadCount(`${pathname}:${refreshTick}`);
 
   // フィード操作などで未読数・エラー表示が変わったとき、画面側から再取得を依頼する
   useEffect(() => {
@@ -121,6 +127,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const isDetail = /^\/articles\/.+/.test(pathname);
   const hasUnread = unread > 0;
+  const hasRecUnread = recUnread > 0;
   const hasError = errorCount > 0;
 
   return (
@@ -141,6 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Sidebar
             active={active}
             unread={unread}
+            recUnread={recUnread}
             errorCount={errorCount}
             lastFetch={lastFetch}
           />
@@ -181,6 +189,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 >
                   {ICONS[n.key](22)}
                   {n.mobileLabel}
+                  {n.key === "recommend" && hasRecUnread && (
+                    <span className="badge-m" aria-label="未読のおすすめ件数">
+                      {recUnread}
+                    </span>
+                  )}
                   {n.key === "articles" && hasUnread && (
                     <span className="badge-m">{unread}</span>
                   )}

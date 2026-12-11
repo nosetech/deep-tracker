@@ -9,7 +9,7 @@
 # stop は記録と一致するプロセスグループだけを止め、名前やポートで探して kill しない。
 set -euo pipefail
 
-DEPLOY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 RUN_DIR="$DEPLOY_ROOT/.dev-run"
 STATE="$RUN_DIR/state.env"
 MARKER_ENV="DEEP_TRACKER_DEV_INSTANCE"
@@ -37,7 +37,8 @@ matches_record() {
     local pid=$1 token=$2
     kill -0 "$pid" 2>/dev/null || return 1
     [[ "$(ps -o pgid= -p "$pid" | tr -d ' ')" == "$pid" ]] || return 1
-    # npm はプロセス名を書き換えて環境変数が見えなくなるため、同じグループのいずれかに目印があればよい
+    # プロセス名を書き換えると（setproctitle / process.title）環境変数が見えなくなるため、
+    # 同じグループのいずれかに目印があればよい（backend は uv、frontend は名前を変えないラッパー(bash)が見える）
     # grep -q の早期終了で pipefail が SIGPIPE を拾わないよう、出力を変数に取ってから判定する
     local group_env
     group_env="$(ps -axww -E -o pgid=,command= 2>/dev/null | awk -v g="$pid" '$1 == g')"
@@ -80,9 +81,17 @@ cmd_start() {
     local base_env=(env -u NODE_ENV -u BACKEND_URL -u FRONTEND_HOST -u FRONTEND_PORT -u LAN_IP -u TAILSCALE_IP
         "$MARKER_ENV=$token" DEEP_TRACKER_DEV_MODE=1 DEEP_TRACKER_CONFIG="$RUN_DIR/config.yaml")
     spawn backend "$DEPLOY_ROOT/backend" "${base_env[@]}" uv run python -m deep_tracker.main
+    # プロセス名は末尾に -dev を付ける（backend は DEEP_TRACKER_DEV_MODE=1 で自動的に付く）。
+    # frontend は npm run を経由せず node で next を直接起動する。next は process.title を書き換え、グループ内の
+    # どのプロセスからも目印が見えなくなるため、名前を変えない bash を親にする（記録するPIDはこの bash。
+    # stop はグループごと止める）。`exit $?` は bash が最後のコマンドへ exec して親が消えるのを防ぐ
+    local title
+    title="$(frontend_process_name -dev)" || exit 1
+    FRONTEND_HOST=127.0.0.1 FRONTEND_PORT="$frontend_port" build_frontend_cmd dev
     spawn frontend "$DEPLOY_ROOT/frontend" "${base_env[@]}" \
         BACKEND_URL="http://127.0.0.1:$backend_port" FRONTEND_HOST=127.0.0.1 \
-        FRONTEND_PORT="$frontend_port" NEXT_DIST_DIR=.next-dev npm run dev
+        FRONTEND_PORT="$frontend_port" NEXT_DIST_DIR=.next-dev PROCESS_TITLE="$title" \
+        bash -c '"$@"; exit $?' deep-tracker-dev-frontend "${FRONTEND_CMD[@]}"
 
     local backend_pid frontend_pid
     backend_pid="$(cat "$RUN_DIR/backend.pid")"

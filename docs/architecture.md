@@ -57,6 +57,7 @@
 
 - `frontend/lib/tab-unread.ts` に件数の書式・ファビコンSVG・ポーリング制御を純粋関数として置き、`components/useUnreadCount.ts` のフックから使う。
 - 未読件数は `GET /api/articles/unread-counts` を60秒間隔（`UNREAD_POLL_INTERVAL_MS`）でポーリングする。`hidden` でも継続し、`visibilitychange` で `visible` に戻ったときと `SHELL_REFRESH_EVENT` で即時再取得する。
+- ナビの「おすすめ」の件数（未読のおすすめ記事の件数）は `GET /api/recommendations/unread-count`（応答 `{"total": N}`）を同じ仕組み・同じタイミングでポーリングする。下限（`recommend.min_score`）と対象期間（`recommend.window_days`）はサーバー側の設定から決め、画面の絞り込み条件は反映しない。おすすめが無効の場合と、興味情報もフィードバックも無い場合は0件。おすすめ画面は再計算の完了を検知したときにも `SHELL_REFRESH_EVENT` を送る。タイトルとファビコンには反映しない。
 - タイトルは `document.title` の先頭の件数をクライアント側で付け替え、`<title>` を `MutationObserver` で監視してページ遷移後も再適用する。
 - ファビコンは未読があるとき、`app/icon.svg` と同じ図形に右上のドットを重ねたSVGを `data:` URL で `<link rel="icon">` に追加し、既存のiconは無効化する。0件で元に戻す。
 
@@ -112,6 +113,20 @@
 
 - 同じ DB ファイルを複数バージョンが同時に開かないこと。スキーマの異なるバージョンが同一DBを触るとマイグレーションが衝突するため、DBパスは必ずバージョンごとに分ける。
 - ポートが使用中の場合、起動時にエラーで終了する（自動で別ポートへ退避しない）。
+
+### プロセス名（#170）
+
+同じホストで他の Next.js / Python アプリと並ぶため、`ps` でどのアプリのプロセスか判別できる名前を設定する（Inkdrop「Claude Rule」の `process name rule`）。名前は環境変数で変えられ、`.env` にも書ける。
+
+| 対象 | 環境変数 | 既定 | 方式 |
+| ---- | -------- | ---- | ---- |
+| frontend | `FRONTEND_PROCESS_NAME` | `deep-tracker-frontend` | `scripts/set_process_title.cjs` を node の `--require`（引数）で事前読み込みし、`process.title` を固定する |
+| backend | `BACKEND_PROCESS_NAME` | `deep-tracker-backend` | `deep_tracker.procname`（`setproctitle`）を `main()` のログ設定直後で適用する |
+
+- 空文字は上書きしない。動作確認用インスタンスは末尾に `-dev` を付ける。定期ジョブ・ログローテータ・AI呼び出しの子プロセスは対象外。
+- frontend は `npm run` を経由せず node で next（`node_modules/next/dist/bin/next`）を直接起動する。経由すると PID ファイルに npm の PID が入り、`ps` の名前も `npm run ...` のままになるため。`NODE_ENV` は start モードで `production`、dev モードでは渡さない。
+- `--require` は `NODE_OPTIONS` ではなく引数で渡す。macOS では `process.title` の長さが元の argv の長さに限られ、短い `node server.js` に長い名前を設定すると `ps` に環境変数（Slack の URL など）が漏れるため。
+- 停止は PID ファイル（動作確認用は記録したPID・プロセスグループ）で行い、名前では探さない。動作確認用の frontend は、改名で環境変数の目印が `ps` から消えるため、名前を変えない bash を親にして記録する。
 
 ### DBバックアップ
 
@@ -210,9 +225,19 @@ config/
 | period_start / period_end | datetime   | 対象期間                                       |
 | created_at                | datetime   | 生成日時                                       |
 | body                      | text NULL  | 本文。生成前・失敗時は NULL                    |
-| status                    | text       | `pending` / `running` / `succeeded` / `failed` |
+| status                    | text       | `pending` / `running` / `succeeded` / `failed` / `rate_limited` |
 
-`body` には `{"overview": 総評, "topics": [{"title", "summary", "article_ids"}]}` のJSONを保存する（トピックごとの元記事は `article_ids`）。対象期間に記事が0件の場合はサマリを生成しない。AIの出力が不正な場合は `status=failed` で記録する。プロンプトは `backend/deep_tracker/summary/prompts/summary.md`。
+`body` には `{"overview": 総評, "topics": [{"title", "summary", "article_ids"}]}` のJSONを保存する（トピックごとの元記事は `article_ids`）。対象期間に記事が0件の場合はサマリを生成しない。AIの出力が不正な場合は `status=failed`、利用制限で生成できない場合は `status=rate_limited`（定期実行の失敗回数に数えない）で記録する。プロンプトは `backend/deep_tracker/summary/prompt.py` の `build_prompt` が「基本部分（DBの最新の版、無ければ同梱の `prompts/summary.md`）＋出力形式（`prompts/summary_format.md`、固定）＋サマリ用グループ別の指示」で組み立てる。
+
+**summary_prompt_versions**（サマリ作成プロンプトの基本部分の版。ユーザーがGUIで編集するデータ。設定ファイルでは扱わない）
+
+| カラム     | 型       | 説明                                                  |
+| ---------- | -------- | ----------------------------------------------------- |
+| id         | integer  | PK。版番号として表示する                              |
+| body       | text     | 基本部分の本文（前後の空白を除く。20,000文字以内）     |
+| created_at | datetime | 保存日時（UTC）                                       |
+
+追記のみで更新しない。最新の1件（`id` が最大）が有効な版で、0件のときは同梱のデフォルト（`summary.md`）を使う。保存後に件数が100件を超えたら古い版から削除する。出力形式（`summary_format.md`）は `parse_summary_output` が厳密に検証するため、編集の対象にせず常にシステムが付与する。API は `GET /api/summary-prompt`（現在の版・デフォルト・出力形式）、`PUT /api/summary-prompt`（新しい版を追加。空・上限超過は422、現行と同一は409）、`GET /api/summary-prompt/versions`（履歴、新しい順）。差分は画面側で計算する。
 
 **summary_articles**（サマリと元記事の関連。PK は `(summary_id, article_id)`）
 

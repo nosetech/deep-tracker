@@ -90,7 +90,7 @@ class ClaudeCodeCLIProvider(AIProvider):
                 raise RateLimitError(
                     result or "利用制限に達しました", parse_reset_text(result) or result or None
                 )
-            raise AIError(result or f"claude がエラーを返しました (exit {proc.returncode})")
+            raise AIError(result[:500] or f"claude がエラーを返しました (exit {proc.returncode})")
         if proc.returncode != 0 or payload is None:
             detail = (proc.stderr or proc.stdout or "").strip()
             raise AIError(f"claude が異常終了しました (exit {proc.returncode}): {detail[:500]}")

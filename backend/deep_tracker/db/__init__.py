@@ -11,6 +11,7 @@ from deep_tracker.db.models import (
     SummaryArticle,
     SummaryGroup,
     SummaryGroupMember,
+    SummaryPromptVersion,
 )
 from deep_tracker.db.session import create_db_engine, make_session_factory, upgrade_db
 
@@ -27,6 +28,7 @@ __all__ = [
     "SummaryArticle",
     "SummaryGroup",
     "SummaryGroupMember",
+    "SummaryPromptVersion",
     "create_db_engine",
     "make_session_factory",
     "upgrade_db",

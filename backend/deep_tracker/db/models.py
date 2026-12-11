@@ -283,7 +283,7 @@ class Summary(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     # 生成前・失敗時は NULL
     body: Mapped[str | None] = mapped_column(Text)
-    # pending / running / succeeded / failed
+    # pending / running / succeeded / failed / rate_limited（利用制限で生成できなかった）
     status: Mapped[str] = mapped_column(String(16), default="pending", server_default="pending")
     # NULL は「その他」（どのサマリ用グループにも属さないフィード）のサマリ
     summary_group_id: Mapped[int | None] = mapped_column(
@@ -295,6 +295,19 @@ class Summary(Base):
     summary_group_name: Mapped[str | None] = mapped_column(String(255))
 
     articles: Mapped[list[Article]] = relationship(secondary="summary_articles")
+
+
+class SummaryPromptVersion(Base):
+    """サマリ作成プロンプト（基本部分）の版。設定ではなくGUIで管理するユーザーのデータ。
+
+    追記のみで更新しない。最新の1件が現在の有効版で、1件も無いときは同梱のデフォルトを使う。
+    """
+
+    __tablename__ = "summary_prompt_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class AiJob(Base):

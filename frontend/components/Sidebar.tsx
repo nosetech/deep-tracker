@@ -22,8 +22,12 @@ function navTitle(
   key: NavKey,
   label: string,
   unread: number,
+  recUnread: number,
   errorCount: number,
 ): string {
+  if (key === "recommend" && recUnread > 0) {
+    return `${label}（未読 ${recUnread}件）`;
+  }
   if (key === "articles" && unread > 0) return `${label}（未読 ${unread}件）`;
   if (key === "feeds" && errorCount > 0) {
     return `${label}（取得エラー ${errorCount}件）`;
@@ -75,6 +79,7 @@ function readCollapsed() {
 type Props = {
   active: NavKey;
   unread: number;
+  recUnread: number;
   errorCount: number;
   lastFetch: string | null;
 };
@@ -82,7 +87,13 @@ type Props = {
 // 折りたたみの見た目は <html data-sidebar="collapsed"> を起点に CSS で決める
 // （hydration 前に sidebarInitScript が属性を付けるので、初回表示でちらつかない）。
 // ここでは切り替え・保存と、折りたたみ中の一時展開（peek）だけを持つ
-export function Sidebar({ active, unread, errorCount, lastFetch }: Props) {
+export function Sidebar({
+  active,
+  unread,
+  recUnread,
+  errorCount,
+  lastFetch,
+}: Props) {
   const collapsed = useSyncExternalStore(
     subscribeCollapsed,
     readCollapsed,
@@ -92,6 +103,7 @@ export function Sidebar({ active, unread, errorCount, lastFetch }: Props) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hasUnread = unread > 0;
+  const hasRecUnread = recUnread > 0;
   const hasError = errorCount > 0;
 
   useEffect(() => {
@@ -153,12 +165,15 @@ export function Sidebar({ active, unread, errorCount, lastFetch }: Props) {
               aria-current={active === n.key ? "page" : undefined}
               title={
                 collapsed
-                  ? navTitle(n.key, n.label, unread, errorCount)
+                  ? navTitle(n.key, n.label, unread, recUnread, errorCount)
                   : undefined
               }
             >
               <span className="nav-icon">
                 {ICONS[n.key](18)}
+                {n.key === "recommend" && hasRecUnread && (
+                  <span className="nav-dot" aria-hidden="true" />
+                )}
                 {n.key === "articles" && hasUnread && (
                   <span className="nav-dot" aria-hidden="true" />
                 )}
@@ -167,6 +182,11 @@ export function Sidebar({ active, unread, errorCount, lastFetch }: Props) {
                 )}
               </span>
               <span className="nav-label">{n.label}</span>
+              {n.key === "recommend" && hasRecUnread && (
+                <span className="badge" aria-label="未読のおすすめ件数">
+                  {recUnread}
+                </span>
+              )}
               {n.key === "articles" && hasUnread && (
                 <span className="badge" aria-label="未読件数">
                   {unread}

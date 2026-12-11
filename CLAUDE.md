@@ -40,6 +40,8 @@ frontend（`frontend/` で実行。npm）:
   - `project/feature/issue-133-interest.dc.html`: 興味情報の管理画面と記事詳細の「興味あり/なし」ボタン（#133）の作業用デザイン。マスターを複製して興味情報のUIを追加したもの（マスターへのマージは未実施）
   - `project/feature/issue-152-recommend.dc.html`: 「おすすめ」画面と記事一覧・記事詳細のスコア表示（#152）の作業用デザイン。`issue-133-interest.dc.html` を複製しておすすめのUIを追加したもの（マスターへのマージは未実施）
   - `project/feature/issue-127-summary-group.dc.html`: サマリ用グループの管理UI（購読フィード画面）とサマリ画面のグループ切り替え（#127）の作業用デザイン。`issue-152-recommend.dc.html` を複製してサマリ用グループのUIを追加したもの（マスターへのマージは未実施）
+  - `project/feature/issue-172-recommend-badge.dc.html`: ナビの「おすすめ」の未読件数バッジ（#172）の作業用デザイン。`issue-127-summary-group.dc.html` を複製してバッジ・ドットを追加したもの（マスターへのマージは未実施）
+  - `project/feature/issue-129-summary-prompt.dc.html`: サマリ作成プロンプトの編集・履歴・差分の画面（#129）の作業用デザイン。`issue-172-recommend-badge.dc.html` を複製して「サマリのプロンプト」画面とサマリ画面の「プロンプト設定」ボタンを追加したもの（マスターへのマージは未実施）
   - `project/Deep Tracker Icons.dc.html`: アイコン
   - `project/support.js` / `project/compat.json`: 共通スクリプト・互換設定
   - `index.html`、`artifact-type/` と `SKILL.md` は Artifact の仕組み側のファイルでデザインではない。読まない。
@@ -76,12 +78,13 @@ frontend（`frontend/` で実行。npm）:
 - Claude Code の利用上限はアプリ側で設けない。制限に達したらエラーを返す。
 - 「学習」は、興味情報とフィードバック履歴をプロンプトに含める方式。
 - サマリは週次がデフォルトで、周期は設定で変更可能。GUI表示とSlack通知を行う。
-- **設定はGUIから変更しない。YAML設定ファイルの編集のみ**で、反映はアプリの再起動。設定画面は設けない。
+- **設定はGUIから変更しない。YAML設定ファイルの編集のみ**で、反映はアプリの再起動。設定画面は設けない。ただし興味情報・フィードのグループ・サマリ用グループ・**サマリ作成プロンプトの基本部分（#129）**は設定ではなくユーザーのデータとしてGUIで管理しDBに保存する（例外）。サマリの出力形式の指示は編集対象にせずシステムが固定付与する。
 - 設定ファイルはアプリケーションの展開先に同梱する（producer-desk と同様）。複数バージョンを並行して動かせるようにするため、DBのパスとポートは設定で分ける。`*.yaml.example` をコミットし、実ファイルは `.gitignore` に入れる。
 - Slack Webhook URL は設定ファイルから読む。
 - 記事の保存期間はデフォルト1年で、設定で変更可能。
 - LAN公開はデフォルトで `127.0.0.1`。LAN公開は環境変数 `LAN_IP` / `TAILSCALE_IP`（どちらか一方）で待ち受けIPを指定して有効化する（`0.0.0.0` は使わない）。
 - 既読/未読を記事単位で管理する。
+- プロセス名: backend / frontend は `ps` で判別できる名前（既定 `deep-tracker-backend` / `deep-tracker-frontend`）を設定する。変更は環境変数 `BACKEND_PROCESS_NAME` / `FRONTEND_PROCESS_NAME`（`.env` 可。「設定はYAMLのみ」とは別に、`LAN_IP` と同じ実行時の環境変数として扱う）。空文字は上書きしない、動作確認用は `-dev` 付き。frontend は `npm run` を経由せず node で next を直接起動し、`--require` は引数で渡す（`NODE_OPTIONS` は不可）。停止は名前で探さない。
 - RSSの取得は必ずバックエンド経由（CORS回避）。
 - 更新検知（RSSのないサイト）はMVPに含めない。別途開発する。
 

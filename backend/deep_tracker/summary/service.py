@@ -7,14 +7,13 @@
 import json
 import logging
 from datetime import datetime
-from importlib import resources
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from deep_tracker.ai import AIError, AIProvider
+from deep_tracker.ai import AIError, AIProvider, RateLimitError
 from deep_tracker.ai.output import strip_code_fence
 from deep_tracker.db import Article, Summary, SummaryGroup
 from deep_tracker.jobs.ai_jobs import (
@@ -24,10 +23,14 @@ from deep_tracker.jobs.ai_jobs import (
     JobHandler,
 )
 from deep_tracker.summary.groups import resolve_summary_group_feeds
+from deep_tracker.summary.prompt import build_prompt
 
 logger = logging.getLogger("deep_tracker.summary")
 
 JOB_KIND = "summary"
+
+# 利用制限で生成できなかったサマリの status。定期実行の失敗回数に数えないため failed と分ける
+STATUS_RATE_LIMITED = "rate_limited"
 
 # プロンプトに含める記事数の上限。超えた分は新しい順に切り捨てる
 MAX_ARTICLES = 200
@@ -48,19 +51,6 @@ class _Topic(BaseModel):
 class _SummaryOutput(BaseModel):
     overview: str
     topics: list[_Topic]
-
-
-def load_prompt(group_name: str | None = None) -> str:
-    """プロンプトを返す。グループ名があれば、そのカテゴリに沿った総評にする指示を加える。"""
-    prompt = (
-        resources.files("deep_tracker.summary").joinpath("prompts/summary.md").read_text("utf-8")
-    )
-    if group_name:
-        prompt += (
-            f"\n\nこのサマリは「{group_name}」カテゴリの記事だけを対象にしています。"
-            "総評は、このカテゴリの観点でまとめてください。"
-        )
-    return prompt
 
 
 def parse_summary_output(text: str, valid_article_ids: set[int]) -> dict[str, Any]:
@@ -102,7 +92,8 @@ def generate_summary(
     `summary_group_id` を指定すると、そのサマリ用グループの対象フィードの記事だけを使う。
     None は「その他」（どのサマリ用グループにも属さないフィード）。
 
-    AI呼び出しや出力検証に失敗した場合は、status=failed のサマリを残して例外を再送出する。
+    AI呼び出しや出力検証に失敗した場合は、status=failed（利用制限の場合は rate_limited）の
+    サマリを残して例外を再送出する。
     """
     group_name = None
     if summary_group_id is not None:
@@ -139,10 +130,10 @@ def generate_summary(
     session.commit()
     try:
         payload = json.dumps([_article_payload(a) for a in articles], ensure_ascii=False)
-        result = provider.generate(load_prompt(group_name), input_text=payload)
+        result = provider.generate(build_prompt(session, group_name), input_text=payload)
         body = parse_summary_output(result.text, {a.id for a in articles})
-    except Exception:
-        summary.status = STATUS_FAILED
+    except Exception as e:
+        summary.status = STATUS_RATE_LIMITED if isinstance(e, RateLimitError) else STATUS_FAILED
         session.commit()
         raise
 

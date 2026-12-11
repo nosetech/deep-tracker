@@ -96,10 +96,10 @@ npm run build
 | 配布物の中 | 元 | 備考 |
 |---|---|---|
 | `SETUP.md` | `dist/SETUP.md` | 配布専用。`docs/setup.md` / `README.md` の手順と乖離させない |
-| `.env.example` | `dist/.env.example` | frontend の公開先IP（`LAN_IP` / `TAILSCALE_IP`）。読み込みは `scripts/lib.sh` の `load_env` |
+| `.env.example` | `dist/.env.example` | frontend の公開先IP（`LAN_IP` / `TAILSCALE_IP`）とプロセス名（`FRONTEND_PROCESS_NAME` / `BACKEND_PROCESS_NAME`）。読み込みは `scripts/lib.sh` の `load_env` |
 | `config/config.yaml.example` | `dist/config/config.yaml.example` | `config/config.yaml.example` と冒頭コメント・参照先以外は同じにする |
 | `scripts/migrate.sh`, `scripts/_migrate_helper.py` | `dist/scripts/` | 旧展開先からの引き継ぎ。テストは `backend/tests/test_migrate.py` |
-| `scripts/*.sh`, `scripts/*.plist.example` | `scripts/` | 共通実体。`dev-instance.sh` は含めない。`lib.sh` の `is_standalone`（`frontend/server.js` の有無）で配布版の起動方法に切り替わる |
+| `scripts/*.sh`, `scripts/set_process_title.cjs`, `scripts/*.plist.example` | `scripts/` | 共通実体。`dev-instance.sh` は含めない。`lib.sh` の `is_standalone`（`frontend/server.js` の有無）で配布版の起動方法に切り替わる |
 | `backend/` | `backend/` | ソース + `pyproject.toml` / `uv.lock` / `alembic.ini` / `migrations`（テストは含めない） |
 | `frontend/` | `frontend/` | `next build` の standalone 出力に `.next/static` と `public/` を加えたもの |
 

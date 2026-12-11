@@ -23,10 +23,13 @@ import type {
   RecommendationQuery,
   RecommendationStatus,
   SummaryConfig,
+  SummaryPrompt,
+  SummaryPromptVersion,
   SummaryDetail,
   SummaryGroup,
   SummaryListItem,
   UnreadCounts,
+  RecommendationUnreadCount,
 } from "./types";
 
 // ブラウザは常に Next.js 経由（/api/* → backend へ中継）でアクセスする
@@ -233,6 +236,14 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(members),
     }),
+  getSummaryPrompt: () => request<SummaryPrompt>("/summary-prompt"),
+  saveSummaryPrompt: (body: string) =>
+    request<SummaryPrompt>("/summary-prompt", {
+      method: "PUT",
+      body: JSON.stringify({ body }),
+    }),
+  listSummaryPromptVersions: () =>
+    request<SummaryPromptVersion[]>("/summary-prompt/versions"),
   listInterests: () => request<Interest[]>("/interests"),
   createInterest: (text: string) =>
     request<Interest>("/interests", {
@@ -275,6 +286,8 @@ export const api = {
     }),
   listRecommendations: (query: RecommendationQuery) =>
     request<RecommendationList>(`/recommendations${toParams(query)}`),
+  getRecommendationUnreadCount: () =>
+    request<RecommendationUnreadCount>("/recommendations/unread-count"),
   getRecommendationStatus: () =>
     request<RecommendationStatus>("/recommendations/status"),
   /** 再計算を開始する（バックグラウンドのジョブ）。状態は getRecommendationStatus で確認する */
