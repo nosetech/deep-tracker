@@ -1,3 +1,4 @@
+import subprocess
 import threading
 
 import pytest
@@ -5,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from deep_tracker.ai import AICancelledError, AIProvider, AIResult, RateLimitError
 from deep_tracker.api.deps import get_ai_provider, get_session
+from deep_tracker.api.investigations import get_gh_runner
 from deep_tracker.config import load_settings
 from deep_tracker.db import (
     Article,
@@ -284,3 +286,175 @@ def test_db_failure_in_worker_marks_failed_and_releases(env, monkeypatch):
     assert "db down" in r.json()["error"]
     assert registry.acquire() is not None  # 枠が解放されている
     registry._active = None
+
+
+# ---- approve ----
+
+
+class FakeGh:
+    def __init__(
+        self, stdout="https://github.com/owner/repo/issues/42\n", returncode=0, stderr="", exc=None
+    ):
+        self.calls = []
+        self.stdout = stdout
+        self.returncode = returncode
+        self.stderr = stderr
+        self.exc = exc
+
+    def __call__(self, args, **kwargs):
+        self.calls.append((args, kwargs))
+        if self.exc:
+            raise self.exc
+        return subprocess.CompletedProcess(args, self.returncode, self.stdout, self.stderr)
+
+
+def use_gh(gh):
+    app.dependency_overrides[get_gh_runner] = lambda: gh
+
+
+def make_row(factory, article_id, **kw):
+    with factory() as s:
+        inv = Investigation(article_id=article_id, instruction="x", **kw)
+        s.add(inv)
+        s.commit()
+        return inv.id
+
+
+def drafted(factory, article_id):
+    return make_row(factory, article_id, status="drafted", draft_title="案", draft_body="案本文")
+
+
+APPROVE = {"title": "修正後タイトル", "body": "修正後の本文"}
+
+
+def test_approve_success(env):
+    factory, article_id, _ = env
+    gh = FakeGh()
+    use_gh(gh)
+    inv_id = drafted(factory, article_id)
+    r = TestClient(app).post(f"/api/investigations/{inv_id}/approve", json=APPROVE)
+    assert r.status_code == 200
+    out = r.json()
+    assert out["status"] == "created"
+    assert out["issue_number"] == 42
+    assert out["issue_url"] == "https://github.com/owner/repo/issues/42"
+    args, kwargs = gh.calls[0]
+    assert args[:6] == ["gh", "issue", "create", "--repo", "owner/repo", "--title"]
+    assert args[6] == "修正後タイトル"
+    assert "--body-file" in args and "-" in args
+    assert "shell" not in kwargs
+    assert kwargs["input"].startswith("修正後の本文")
+    assert "https://example.com/1" in kwargs["input"]
+    with factory() as s:
+        assert s.get(Investigation, inv_id).draft_title == "修正後タイトル"
+
+
+def test_approve_passes_labels(env, tmp_path, monkeypatch):
+    factory, article_id, _ = env
+    cfg = tmp_path / "c2.yaml"
+    cfg.write_text(
+        f"db: {{path: {tmp_path / 'test.db'}}}\n"
+        "investigation: {enabled: true, repository: owner/repo, labels: [research, ai]}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("deep_tracker.api.investigations.get_settings", lambda: load_settings(cfg))
+    gh = FakeGh()
+    use_gh(gh)
+    inv_id = drafted(factory, article_id)
+    TestClient(app).post(f"/api/investigations/{inv_id}/approve", json=APPROVE)
+    args = gh.calls[0][0]
+    assert args.count("--label") == 2
+    assert "research" in args and "ai" in args
+
+
+def test_approve_twice_conflicts(env):
+    factory, article_id, _ = env
+    gh = FakeGh()
+    use_gh(gh)
+    inv_id = drafted(factory, article_id)
+    client = TestClient(app)
+    assert client.post(f"/api/investigations/{inv_id}/approve", json=APPROVE).status_code == 200
+    assert client.post(f"/api/investigations/{inv_id}/approve", json=APPROVE).status_code == 409
+    assert len(gh.calls) == 1
+    # 作成後は破棄できない
+    assert client.delete(f"/api/investigations/{inv_id}").status_code == 409
+
+
+@pytest.mark.parametrize("status", ["drafting", "creating", "cancelled"])
+def test_approve_wrong_status(env, status):
+    factory, article_id, _ = env
+    gh = FakeGh()
+    use_gh(gh)
+    inv_id = make_row(factory, article_id, status=status, draft_title="t", draft_body="b")
+    r = TestClient(app).post(f"/api/investigations/{inv_id}/approve", json=APPROVE)
+    assert r.status_code == 409
+    assert gh.calls == []
+
+
+def test_approve_failed_without_draft_rejected(env):
+    factory, article_id, _ = env
+    use_gh(FakeGh())
+    inv_id = make_row(factory, article_id, status="failed", error="AI失敗")
+    assert (
+        TestClient(app).post(f"/api/investigations/{inv_id}/approve", json=APPROVE).status_code
+        == 409
+    )
+
+
+@pytest.mark.parametrize(
+    "gh, expected",
+    [
+        (FakeGh(exc=FileNotFoundError()), "gh コマンドが見つかりません"),
+        (
+            FakeGh(
+                returncode=4, stderr="To get started with GitHub CLI, please run: gh auth login"
+            ),
+            "未ログイン",
+        ),
+        (FakeGh(returncode=1, stderr="GraphQL: Could not resolve to a Repository"), "見つからない"),
+        (FakeGh(returncode=1, stderr="could not add label: 'x' not found"), "ラベル"),
+        (FakeGh(stdout="unexpected"), "URLを取得できません"),
+        (FakeGh(exc=subprocess.TimeoutExpired("gh", 60)), "タイムアウト"),
+    ],
+)
+def test_approve_failure_then_reapprove(env, gh, expected):
+    factory, article_id, _ = env
+    use_gh(gh)
+    inv_id = drafted(factory, article_id)
+    client = TestClient(app)
+    r = client.post(f"/api/investigations/{inv_id}/approve", json=APPROVE)
+    assert r.status_code == 200
+    assert r.json()["status"] == "failed"
+    assert expected in r.json()["error"]
+    assert r.json()["issue_url"] is None
+    # 案が残っているので承認し直せる
+    use_gh(FakeGh())
+    r = client.post(f"/api/investigations/{inv_id}/approve", json=APPROVE)
+    assert r.json()["status"] == "created"
+    assert r.json()["error"] is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"title": "", "body": "b"},
+        {"title": "t" * 257, "body": "b"},
+        {"title": "t", "body": "  "},
+        {"title": "t", "body": "b" * 60001},
+    ],
+)
+def test_approve_validation(env, payload):
+    factory, article_id, _ = env
+    gh = FakeGh()
+    use_gh(gh)
+    inv_id = drafted(factory, article_id)
+    assert (
+        TestClient(app).post(f"/api/investigations/{inv_id}/approve", json=payload).status_code
+        == 422
+    )
+    assert gh.calls == []
+
+
+def test_approve_not_found_and_disabled(env, monkeypatch):
+    use_gh(FakeGh())
+    assert TestClient(app).post("/api/investigations/999/approve", json=APPROVE).status_code == 404
