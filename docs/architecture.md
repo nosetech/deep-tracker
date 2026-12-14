@@ -321,6 +321,27 @@ API:
 - 失敗時: 失敗したバッチは飛ばして残りのバッチを処理し、最後にジョブを失敗（「N バッチ中 M バッチの採点に失敗しました（K 件は保存済み）」）とする。成功したバッチの結果は残る。利用制限に達した場合は残りのバッチを処理せずに失敗とする（待機中のジョブの扱いは他のAIジョブと同じ）。
 - 興味情報もフィードバックも無い（興味コンテキストが空）場合は、判断材料が無いためAIを呼ばずに 0 件で終える。
 
+**investigations**（記事への調査指示。調査指示1件につき1行、1記事に複数）
+
+| カラム                  | 型                               | 説明                                                                                       |
+| ----------------------- | -------------------------------- | ------------------------------------------------------------------------------------------ |
+| id                      | integer PK                       |                                                                                            |
+| article_id              | integer FK → articles.id         | 記事の削除時に一緒に消える（ON DELETE CASCADE）。保存期間で記事が消えれば調査指示の記録も消えてよい |
+| instruction             | text                             | ユーザーの調査内容                                                                         |
+| status                  | text                             | `drafting` / `drafted` / `creating` / `created` / `failed` / `cancelled`                   |
+| draft_title / draft_body | text NULL                       | AIが作ったissueの案                                                                        |
+| issue_number / issue_url | integer NULL / text NULL        | 作成後のissue                                                                              |
+| error                   | text NULL                        | 失敗理由                                                                                   |
+| created_at / updated_at | datetime                         |                                                                                            |
+
+`status` は文字列で保持し、取りうる値はアプリ側で検証する。状態遷移:
+
+- `drafting`（計画作成中）→ `drafted`（案ができ承認待ち）→ `creating`（issue作成中）→ `created`（作成済み）
+- どの途中からも失敗すれば `failed`（理由は `error`）、ユーザーが取りやめれば `cancelled`。`drafted` から「計画を作り直す」と `drafting` に戻る。
+- 起動時に `drafting` / `creating` のまま残った行は `failed`（「アプリの再起動により中断されました」）に整理する（`recover_interrupted_investigations`。`ai_jobs` の `recover_interrupted_jobs` と同方針）。
+
+issue作成方式: 設定にトークンは持たず、**`gh` CLI（ユーザーのログイン済み認証）**で作成する（認証情報をアプリの設定ファイルに置かないため）。実行パスは `investigation.github_command`、投稿先は `investigation.repository`（`owner/name`）、付与するラベルは `investigation.labels`。`enabled` の既定は false で、true のときは `repository` が必須（形式も検証し、不正なら起動時にエラー）。調査先が公開リポジトリだと記事の要約や指示が公開される（[setup.md](./setup.md)）。AI呼び出しは #180・#181、issue作成は #182 で実装する。
+
 **ai_jobs**（AIジョブ）
 
 | カラム                                | 型         | 説明                                           |
@@ -363,5 +384,6 @@ API:
 | `summaries(period_start)`           | サマリ一覧                                                                     |
 | `ai_jobs(status, created_at)`       | 未処理ジョブの取得                                                             |
 | `article_feedbacks(updated_at)`     | フィードバック履歴の一覧                                                       |
+| `investigations(article_id, created_at)` | 記事ごとの調査指示の取得                                                  |
 | `article_recommendations(score DESC)` | おすすめ（スコアの高い順）の一覧                                             |
 | `article_recommendations(scored_at)` | 採点日時による絞り込み・並び替え                                       |
