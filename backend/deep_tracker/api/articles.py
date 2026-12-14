@@ -107,6 +107,13 @@ def recommendation_of(
     )
 
 
+class InvestigationIssue(BaseModel):
+    """調査指示から作成済みのGitHub issue。"""
+
+    number: int
+    url: str
+
+
 class ArticleSummary(BaseModel):
     """記事一覧・おすすめ一覧で共通の記事の概要。"""
 
@@ -125,22 +132,15 @@ class ArticleSummary(BaseModel):
     # ja / other。保存時に未判定の記事（翻訳機能の追加前の記事）はその場で判定する
     language: str
     translated_at: datetime | None
-
-
-class InvestigationIssue(BaseModel):
-    """調査指示から作成済みのGitHub issue。"""
-
-    number: int
-    url: str
+    # この記事への調査指示の件数（失敗・キャンセルを含む）
+    investigation_count: int = 0
+    # 作成済みのissue（古い順）
+    investigation_issues: list[InvestigationIssue] = []
 
 
 class ArticleListItem(ArticleSummary):
     # 未採点は None
     recommendation: Recommendation | None
-    # この記事への調査指示の件数（失敗・キャンセルを含む）
-    investigation_count: int = 0
-    # 作成済みのissue（古い順）
-    investigation_issues: list[InvestigationIssue] = []
 
 
 class ArticleList(BaseModel):
@@ -281,7 +281,7 @@ def _get_article(session: Session, article_id: int) -> Article:
     return article
 
 
-def _investigation_info(
+def investigation_info(
     session: Session, article_ids: list[int]
 ) -> tuple[dict[int, int], dict[int, list[InvestigationIssue]]]:
     """記事ごとの調査指示の件数と作成済みissue。N+1にならないよう2クエリでまとめて取る。"""
@@ -327,7 +327,7 @@ def list_articles(
         .offset((page - 1) * per_page)
     ).all()
     current_hash = current_context_hash(session) if any(r for _, _, r in rows) else None
-    counts, issues = _investigation_info(session, [a.id for a, _, _ in rows])
+    counts, issues = investigation_info(session, [a.id for a, _, _ in rows])
     items = [
         ArticleListItem(
             **summary_fields(a, feed_name),

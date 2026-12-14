@@ -11,6 +11,8 @@ import { ArticleFeedbackCard } from "@/components/ArticleFeedback";
 import { BookmarkIcon } from "@/components/BookmarkIcon";
 import { RecommendationCard } from "@/components/ScoreBadge";
 import { useToast } from "@/components/Toast";
+import { InvestigateIcon } from "@/components/InvestigationDialog";
+import { InvestigationSection } from "@/components/InvestigationHistory";
 import {
   PartialTranslationNote,
   TranslationActions,
@@ -59,6 +61,7 @@ function NavEmpty({
 export default function ArticleDetailPage() {
   const router = useRouter();
   const toast = useToast();
+  const invOpenRef = useRef<(() => void) | null>(null);
   const params = useParams<{ id: string }>();
   const id = Number(params.id);
   const [article, setArticle] = useState<ArticleDetail | null>(null);
@@ -413,6 +416,14 @@ export default function ArticleDetailPage() {
         >
           <BookmarkIcon filled={article.is_marked} />
         </button>
+        <button
+          type="button"
+          className="det-inv-btn"
+          onClick={() => invOpenRef.current?.()}
+        >
+          <InvestigateIcon size={15} />
+          調査指示
+        </button>
         <TranslationActions tr={tr} />
       </div>
       <div className="det-note">
@@ -451,6 +462,15 @@ export default function ArticleDetailPage() {
             cur && cur.id === article.id ? { ...cur, feedback } : cur,
           )
         }
+      />
+      <InvestigationSection
+        key={`inv-${article.id}`}
+        target={{
+          id: article.id,
+          title: article.title_ja ?? article.title,
+          feedName: article.feed_name,
+        }}
+        openRef={invOpenRef}
       />
       <div className="det-navwrap">
         <div className="det-nav-head">

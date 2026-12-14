@@ -16,6 +16,7 @@ import type {
   FetchResult,
   GenerationState,
   Interest,
+  Investigation,
   MarkState,
   ReadState,
   RecommendationList,
@@ -83,6 +84,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         conflicts = body.detail.conflicts as FeedConflict[];
       if (typeof body?.detail?.message === "string")
         message = body.detail.message;
+      else if (typeof body?.detail === "string") message = body.detail;
     } catch {
       // 本文なし・JSON以外はステータスのみで扱う
     }
@@ -193,6 +195,28 @@ export const api = {
     request<{ job_id: number }>(`/articles/${id}/translate`, {
       method: "POST",
     }),
+  listInvestigations: (articleId: number) =>
+    request<Investigation[]>(`/articles/${articleId}/investigations`),
+  /** 計画作成は完了まで待つ。signal を abort すると接続が切れ、バックエンドが計画作成を中断する */
+  createInvestigation: (
+    articleId: number,
+    instruction: string,
+    signal?: AbortSignal,
+  ) =>
+    request<Investigation>(`/articles/${articleId}/investigations`, {
+      method: "POST",
+      body: JSON.stringify({ instruction }),
+      signal,
+    }),
+  cancelInvestigation: (id: number) =>
+    request<Investigation>(`/investigations/${id}/cancel`, { method: "POST" }),
+  approveInvestigation: (id: number, title: string, body: string) =>
+    request<Investigation>(`/investigations/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ title, body }),
+    }),
+  deleteInvestigation: (id: number) =>
+    request<void>(`/investigations/${id}`, { method: "DELETE" }),
   getAiJob: (id: number) => request<AiJob>(`/ai-jobs/${id}`),
   getUnreadCounts: () => request<UnreadCounts>("/articles/unread-counts"),
   listSummaries: (summaryGroupId?: number | null) =>
