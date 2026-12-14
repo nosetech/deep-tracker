@@ -1,5 +1,6 @@
 import re
 from enum import StrEnum
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
@@ -118,7 +119,7 @@ class RecommendSettings(_Section):
     min_score: int = Field(60, ge=0, le=100)
 
 
-_REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
 class InvestigationSettings(_Section):
@@ -127,13 +128,13 @@ class InvestigationSettings(_Section):
     # issueを作成するリポジトリ（owner/name）。enabled: true のとき必須
     repository: str | None = None
     # 作成するissueに付けるラベル名
-    labels: list[str] = []
+    labels: list[Annotated[str, Field(min_length=1, pattern=r"^[^,\r\n]+$")]] = []
     # gh CLI の実行パス。launchd では PATH が限られるため、絶対パスの指定を推奨
     github_command: str = Field("gh", min_length=1)
 
     @model_validator(mode="after")
     def _validate_repository(self) -> "InvestigationSettings":
-        if self.repository is not None and not _REPOSITORY_PATTERN.match(self.repository):
+        if self.repository is not None and not _REPOSITORY_PATTERN.fullmatch(self.repository):
             raise ValueError("investigation.repository は owner/name 形式で指定してください")
         if self.enabled and self.repository is None:
             raise ValueError(
