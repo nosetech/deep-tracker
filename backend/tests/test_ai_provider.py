@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from deep_tracker.ai import (
+    AICancelledError,
     AIError,
     AITimeoutError,
     AIUnavailableError,
@@ -92,3 +93,86 @@ def test_missing_command_path_is_unavailable():
 def test_real_cli():
     r = ClaudeCodeCLIProvider().generate("1+1は?数字のみ", system_prompt="簡潔に答える")
     assert "2" in r.text
+
+
+# --- キャンセル可能な実行（#180）。実際の claude は呼ばず、シェルのダミーコマンドを使う ---
+
+
+def _pid_alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _dummy_popen(script: str):
+    """claude の代わりに sh -c script を起動する Popen。"""
+
+    def popen(args, **kwargs):
+        return subprocess.Popen(["sh", "-c", script], **kwargs)
+
+    return popen
+
+
+def _cancellable(script: str, **kw):
+    return ClaudeCodeCLIProvider(popen=_dummy_popen(script), env={"PATH": "/bin:/usr/bin"}, **kw)
+
+
+def _wait_until(cond, timeout=5.0):
+    import time
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
+
+def test_cancel_terminates_process_group(tmp_path):
+    import threading
+    import time
+
+    pidfile = tmp_path / "grandchild.pid"
+    # 孫プロセス（sleep）を起動してから自身も待機する
+    script = f"sleep 60 & echo $! > {pidfile}; wait"
+    event = threading.Event()
+    provider = _cancellable(script)
+    threading.Timer(0.6, event.set).start()
+    start = time.monotonic()
+    with pytest.raises(AICancelledError):
+        provider.generate("x", cancel_event=event)
+    assert time.monotonic() - start < 5
+    pid = int(pidfile.read_text())
+    assert _wait_until(lambda: not _pid_alive(pid))
+
+
+def test_cancel_event_not_set_returns_result():
+    import threading
+
+    out = json.dumps({"is_error": False, "result": "ok", "usage": {}})
+    provider = _cancellable(f"cat >/dev/null; echo '{out}'")
+    r = provider.generate("x", input_text="本文", cancel_event=threading.Event())
+    assert r.text == "ok"
+
+
+def test_cancel_path_timeout_leaves_no_process(tmp_path):
+    import threading
+
+    pidfile = tmp_path / "grandchild.pid"
+    provider = _cancellable(f"sleep 60 & echo $! > {pidfile}; wait", timeout_seconds=0.8)
+    with pytest.raises(AITimeoutError):
+        provider.generate("x", cancel_event=threading.Event())
+    pid = int(pidfile.read_text())
+    assert _wait_until(lambda: not _pid_alive(pid))
+
+
+def test_cancel_path_command_not_found():
+    import threading
+
+    provider = ClaudeCodeCLIProvider(command="definitely-not-a-command-xyz")
+    with pytest.raises(AIUnavailableError):
+        provider.generate("x", cancel_event=threading.Event())

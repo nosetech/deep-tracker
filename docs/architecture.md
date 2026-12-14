@@ -100,6 +100,15 @@
 - 429・403 は配信元のボット対策であることが多い。User-Agent の偽装などでの回避は行わず、別のURLを案内するだけにする。
 - 登録後の定期取得の失敗（`feeds.last_fetch_error`）は、従来どおり `describe_error()` の文字列を保存して表示する（画面側の補足は付けない）。
 
+### 2-9. AIプロバイダとキャンセル（#180）
+
+`AIProvider.generate` は任意引数 `cancel_event: threading.Event | None` を受け取る。未指定なら従来どおり（`subprocess.run`、中断不可）で、サマリ・翻訳・採点などの既存の呼び出しは変えない。計画作成（#181）のように完了まで待機する同期処理が、途中でキャンセルするために使う。
+
+- `ClaudeCodeCLIProvider` は `cancel_event` 指定時のみ `subprocess.Popen`（`start_new_session=True`）で起動し、0.2秒間隔でプロセスの終了・`cancel_event`・タイムアウトを確認する。
+- キャンセル時は自分が起動したプロセスグループ（孫を含む）へ `SIGTERM` を送り、3秒の猶予後に `SIGKILL` して `AICancelledError`（`AIError` のサブクラス）を送出する。`pkill` / 名前検索は使わない。タイムアウト時も同様に子プロセスを残さない。
+- タイムアウト・利用制限・CLI未検出の例外（`AITimeoutError` / `RateLimitError` / `AIUnavailableError`）は変わらない。
+- テストでは `runner`（通常実行）と `popen`（キャンセル可能な実行）を注入できる。
+
 ## 3. 複数バージョン並行稼働
 
 バージョン（例: `0.1.0` と `0.2.0`）ごとに展開先ディレクトリを分け、設定ファイルも各展開先に同梱する。バージョン間で衝突する資源は、すべて設定ファイルの値から導出する。
