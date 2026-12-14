@@ -5381,6 +5381,10 @@ button.sum-since {
   padding: 16px;
 }
 
+.inv-dialog:focus {
+  outline: none;
+}
+
 .inv-dialog {
   width: 100%;
   max-width: 640px;

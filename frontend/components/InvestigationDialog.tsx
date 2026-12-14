@@ -6,6 +6,7 @@ import {
   useId,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { ApiError, api } from "@/lib/api/client";
@@ -273,7 +274,7 @@ export function useInvestigationDialog(
   const startPlan = useCallback(
     async (revise?: string) => {
       const cur = sRef.current;
-      if (!cur) return;
+      if (!cur || cur.step === "planning" || cur.step === "creating") return;
       const rv = revise?.trim() ?? "";
       const err = rv ? checkRevise(rv) : checkInstruction(cur.prompt);
       if (err) {
@@ -419,7 +420,7 @@ export function useInvestigationDialog(
 
   const approve = useCallback(async () => {
     const cur = sRef.current;
-    if (!cur || cur.id === null) return;
+    if (!cur || cur.id === null || cur.step === "creating") return;
     const e = checkIssue(cur.title, cur.body);
     if (e.title || e.body) {
       patch({
@@ -554,6 +555,41 @@ type Action = {
 
 function DialogView(p: ViewProps) {
   const { s, titleId, repo, patch } = p;
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // 開いたらダイアログへフォーカスし、閉じたら呼び出し元へ戻す。背景のスクロールは止める
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    const main = document.querySelector<HTMLElement>(".main");
+    const overflow = main?.style.overflow ?? "";
+    if (main) main.style.overflow = "hidden";
+    return () => {
+      if (main) main.style.overflow = overflow;
+      prev?.focus?.();
+    };
+  }, []);
+
+  // Tab でダイアログの外へ出ないようにする
+  const trapTab = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Tab" || !dialogRef.current) return;
+    const items = Array.from(
+      dialogRef.current.querySelectorAll<HTMLElement>(
+        "button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])",
+      ),
+    );
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === dialogRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
   const step = s.step;
   const reviewing = step === "review" || step === "creating";
   const heading =
@@ -644,6 +680,9 @@ function DialogView(p: ViewProps) {
     <div className="inv-backdrop">
       <div
         className="inv-dialog"
+        ref={dialogRef}
+        tabIndex={-1}
+        onKeyDown={trapTab}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -730,7 +769,7 @@ function DialogView(p: ViewProps) {
                       ? "issue の案を作り直しています…"
                       : "issue の案を作成しています…"}
                   </span>
-                  <span className="inv-elapsed">
+                  <span className="inv-elapsed" aria-hidden="true">
                     経過 {formatElapsed(s.elapsed)}
                   </span>
                 </div>
