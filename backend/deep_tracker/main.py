@@ -15,6 +15,7 @@ from deep_tracker.api import (
     feeds,
     health,
     interests,
+    investigations,
     recommendations,
     summaries,
     summary_groups,
@@ -42,9 +43,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     with factory() as session:
         recover_interrupted_jobs(session)
         recover_interrupted_investigations(session)
+    provider = create_provider(settings.ai)
+    _app.state.ai_provider = provider
     runner = AIJobRunner(
         factory,
-        create_provider(settings.ai),
+        provider,
         handlers={
             SUMMARY_JOB: make_summary_handler(factory),
             TRANSLATE_JOB: make_translate_handler(factory),
@@ -74,6 +77,7 @@ app.include_router(summary_prompt.router, prefix="/api")
 app.include_router(interests.router, prefix="/api")
 app.include_router(feedbacks.router, prefix="/api")
 app.include_router(recommendations.router, prefix="/api")
+app.include_router(investigations.router, prefix="/api")
 
 
 def main() -> None:

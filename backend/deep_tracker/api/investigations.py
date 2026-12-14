@@ -1,0 +1,191 @@
+"""調査指示（記事をきっかけにした調査依頼issueの案の作成）。
+
+案の作成はAIジョブキューを使わず、リクエストの中で完了まで待つ。同時に実行できるのは1件。
+クライアントの切断または cancel API で中断できる。
+"""
+
+import asyncio
+from datetime import datetime
+from typing import Annotated
+
+from anyio import to_thread
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from deep_tracker.ai import AIProvider
+from deep_tracker.api.deps import get_ai_provider, get_session
+from deep_tracker.config import get_settings
+from deep_tracker.db import Article, Investigation, make_session_factory
+from deep_tracker.investigation import (
+    STATUS_CANCELLED,
+    STATUS_DRAFTED,
+    STATUS_DRAFTING,
+    STATUS_FAILED,
+)
+from deep_tracker.investigation.draft import ActiveDraft, draft_issue, registry
+from deep_tracker.jobs.ai_jobs import RATE_LIMIT_ERROR_PREFIX
+
+router = APIRouter(tags=["investigations"])
+
+SessionDep = Annotated[Session, Depends(get_session)]
+ProviderDep = Annotated[AIProvider, Depends(get_ai_provider)]
+
+MAX_INSTRUCTION_CHARS = 4000
+# 切断の確認間隔（秒）
+DISCONNECT_POLL_SECONDS = 0.5
+# cancel API が、中断の完了を待つ最大秒数
+CANCEL_WAIT_SECONDS = 30
+
+
+class InvestigationIn(BaseModel):
+    instruction: str = Field(max_length=MAX_INSTRUCTION_CHARS)
+
+    @field_validator("instruction")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("調査内容を入力してください")
+        return v
+
+
+class InvestigationOut(BaseModel):
+    id: int
+    article_id: int
+    instruction: str
+    status: str
+    draft_title: str | None
+    draft_body: str | None
+    issue_number: int | None
+    issue_url: str | None
+    error: str | None
+    # 利用制限で失敗した（他のAIジョブと同じ再試行表示にする）
+    rate_limited: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+def to_out(inv: Investigation) -> InvestigationOut:
+    return InvestigationOut(
+        id=inv.id,
+        article_id=inv.article_id,
+        instruction=inv.instruction,
+        status=inv.status,
+        draft_title=inv.draft_title,
+        draft_body=inv.draft_body,
+        issue_number=inv.issue_number,
+        issue_url=inv.issue_url,
+        error=inv.error,
+        rate_limited=inv.status == STATUS_FAILED
+        and (inv.error or "").startswith(RATE_LIMIT_ERROR_PREFIX),
+        created_at=inv.created_at,
+        updated_at=inv.updated_at,
+    )
+
+
+def _get(session: Session, investigation_id: int) -> Investigation:
+    inv = session.get(Investigation, investigation_id)
+    if inv is None:
+        raise HTTPException(status_code=404, detail="調査指示が見つかりません")
+    return inv
+
+
+def _create_row(session: Session, article_id: int, instruction: str) -> int:
+    if session.get(Article, article_id) is None:
+        raise HTTPException(status_code=404, detail="記事が見つかりません")
+    inv = Investigation(article_id=article_id, instruction=instruction, status=STATUS_DRAFTING)
+    session.add(inv)
+    session.commit()
+    return inv.id
+
+
+def _run_draft(bind, provider: AIProvider, investigation_id: int, entry: ActiveDraft) -> None:
+    """ワーカースレッドで案を作る。リクエストのセッションとは別のセッションを使う。"""
+    with make_session_factory(bind)() as session:
+        inv = session.get(Investigation, investigation_id)
+        if inv is not None:
+            draft_issue(session, provider, inv, entry.cancel_event)
+
+
+@router.post("/articles/{article_id}/investigations", response_model=InvestigationOut)
+async def create_investigation(
+    article_id: int,
+    body: InvestigationIn,
+    request: Request,
+    session: SessionDep,
+    provider: ProviderDep,
+) -> InvestigationOut:
+    """調査指示を作り、AIがissueの案を作り終えるまで待って結果を返す。"""
+    if not get_settings().investigation.enabled:
+        raise HTTPException(status_code=409, detail="調査指示は無効です（設定 investigation）")
+    entry = registry.acquire()
+    if entry is None:
+        raise HTTPException(
+            status_code=409, detail="別の調査指示の計画を作成中です。完了してから実行してください"
+        )
+    try:
+        investigation_id = await run_in_threadpool(
+            _create_row, session, article_id, body.instruction
+        )
+        entry.investigation_id = investigation_id
+        task = asyncio.ensure_future(
+            to_thread.run_sync(_run_draft, session.get_bind(), provider, investigation_id, entry)
+        )
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=DISCONNECT_POLL_SECONDS)
+            if done:
+                break
+            if not entry.cancel_event.is_set() and await request.is_disconnected():
+                entry.cancel_event.set()
+        await task
+    finally:
+        registry.release(entry)
+
+    def _load() -> InvestigationOut:
+        session.expire_all()
+        return to_out(_get(session, investigation_id))
+
+    return await run_in_threadpool(_load)
+
+
+@router.post("/investigations/{investigation_id}/cancel", response_model=InvestigationOut)
+def cancel_investigation(investigation_id: int, session: SessionDep) -> InvestigationOut:
+    """計画作成中の調査指示を中断する。中断の完了（cancelled になる）まで待って返す。"""
+    inv = _get(session, investigation_id)
+    entry = registry.find(investigation_id)
+    if inv.status != STATUS_DRAFTING or entry is None:
+        raise HTTPException(status_code=409, detail="計画を作成中ではありません")
+    entry.cancel_event.set()
+    entry.done_event.wait(CANCEL_WAIT_SECONDS)
+    session.expire_all()
+    return to_out(_get(session, investigation_id))
+
+
+@router.get("/articles/{article_id}/investigations", response_model=list[InvestigationOut])
+def list_investigations(article_id: int, session: SessionDep) -> list[InvestigationOut]:
+    if session.get(Article, article_id) is None:
+        raise HTTPException(status_code=404, detail="記事が見つかりません")
+    rows = session.scalars(
+        select(Investigation)
+        .where(Investigation.article_id == article_id)
+        .order_by(Investigation.id.desc())
+    )
+    return [to_out(r) for r in rows]
+
+
+@router.get("/investigations/{investigation_id}", response_model=InvestigationOut)
+def get_investigation(investigation_id: int, session: SessionDep) -> InvestigationOut:
+    return to_out(_get(session, investigation_id))
+
+
+@router.delete("/investigations/{investigation_id}", status_code=204)
+def delete_investigation(investigation_id: int, session: SessionDep) -> None:
+    """案の破棄・失敗・キャンセルした調査指示の整理。作成済み・実行中のものは削除できない。"""
+    inv = _get(session, investigation_id)
+    if inv.status not in (STATUS_DRAFTED, STATUS_FAILED, STATUS_CANCELLED):
+        raise HTTPException(status_code=409, detail="作成済み・実行中の調査指示は削除できません")
+    session.delete(inv)
+    session.commit()

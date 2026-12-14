@@ -23,6 +23,8 @@ export async function proxyToBackend(request: Request): Promise<Response> {
       body: hasBody ? await request.arrayBuffer() : undefined,
       redirect: "manual",
       cache: "no-store",
+      // ブラウザの切断（画面遷移・タブを閉じる）をバックエンドへ伝え、長時間のリクエスト（調査指示の計画作成）を中断できるようにする
+      signal: request.signal,
     });
   } catch {
     return Response.json(
