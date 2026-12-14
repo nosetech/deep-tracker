@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Annotated
 
@@ -12,13 +13,14 @@ from anyio import to_thread
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from deep_tracker.ai import AIProvider
 from deep_tracker.api.deps import get_ai_provider, get_session
 from deep_tracker.config import get_settings
 from deep_tracker.db import Article, Investigation, make_session_factory
+from deep_tracker.db.models import utcnow
 from deep_tracker.investigation import (
     STATUS_CANCELLED,
     STATUS_DRAFTED,
@@ -27,6 +29,8 @@ from deep_tracker.investigation import (
 )
 from deep_tracker.investigation.draft import ActiveDraft, draft_issue, registry
 from deep_tracker.jobs.ai_jobs import RATE_LIMIT_ERROR_PREFIX
+
+logger = logging.getLogger("deep_tracker.investigation")
 
 router = APIRouter(tags=["investigations"])
 
@@ -103,11 +107,30 @@ def _create_row(session: Session, article_id: int, instruction: str) -> int:
 
 
 def _run_draft(bind, provider: AIProvider, investigation_id: int, entry: ActiveDraft) -> None:
-    """ワーカースレッドで案を作る。リクエストのセッションとは別のセッションを使う。"""
-    with make_session_factory(bind)() as session:
-        inv = session.get(Investigation, investigation_id)
-        if inv is not None:
-            draft_issue(session, provider, inv, entry.cancel_event)
+    """ワーカースレッドで案を作る。リクエストのセッションとは別のセッションを使う。
+
+    実行枠はスレッドの終了時（AIのプロセスが残らなくなってから）に解放する。
+    """
+    factory = make_session_factory(bind)
+    try:
+        try:
+            with factory() as session:
+                inv = session.get(Investigation, investigation_id)
+                if inv is not None:
+                    draft_issue(session, provider, inv, entry.cancel_event)
+        except Exception as e:  # noqa: BLE001 - DB書き込みの失敗などで drafting のまま残さない
+            logger.exception("調査issueの案の保存に失敗しました (id=%s)", investigation_id)
+            with factory() as session:
+                session.execute(
+                    update(Investigation)
+                    .where(Investigation.id == investigation_id)
+                    .values(
+                        status=STATUS_FAILED, error=f"{type(e).__name__}: {e}", updated_at=utcnow()
+                    )
+                )
+                session.commit()
+    finally:
+        registry.release(entry)
 
 
 @router.post("/articles/{article_id}/investigations", response_model=InvestigationOut)
@@ -126,6 +149,7 @@ async def create_investigation(
         raise HTTPException(
             status_code=409, detail="別の調査指示の計画を作成中です。完了してから実行してください"
         )
+    started = False
     try:
         investigation_id = await run_in_threadpool(
             _create_row, session, article_id, body.instruction
@@ -134,15 +158,21 @@ async def create_investigation(
         task = asyncio.ensure_future(
             to_thread.run_sync(_run_draft, session.get_bind(), provider, investigation_id, entry)
         )
+        started = True
         while True:
             done, _ = await asyncio.wait({task}, timeout=DISCONNECT_POLL_SECONDS)
             if done:
                 break
             if not entry.cancel_event.is_set() and await request.is_disconnected():
                 entry.cancel_event.set()
-        await task
+        task.result()
+    except BaseException:
+        # サーバー終了などでハンドラが中断されたら、AIの実行も止める
+        entry.cancel_event.set()
+        raise
     finally:
-        registry.release(entry)
+        if not started:
+            registry.release(entry)
 
     def _load() -> InvestigationOut:
         session.expire_all()
@@ -159,7 +189,8 @@ def cancel_investigation(investigation_id: int, session: SessionDep) -> Investig
     if inv.status != STATUS_DRAFTING or entry is None:
         raise HTTPException(status_code=409, detail="計画を作成中ではありません")
     entry.cancel_event.set()
-    entry.done_event.wait(CANCEL_WAIT_SECONDS)
+    if not entry.done_event.wait(CANCEL_WAIT_SECONDS):
+        raise HTTPException(status_code=504, detail="中断の完了を確認できませんでした")
     session.expire_all()
     return to_out(_get(session, investigation_id))
 

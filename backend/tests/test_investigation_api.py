@@ -267,3 +267,20 @@ def test_article_list_has_counts_and_issues(env):
     ]
     assert items["other"]["investigation_count"] == 0
     assert items["other"]["investigation_issues"] == []
+
+
+def test_db_failure_in_worker_marks_failed_and_releases(env, monkeypatch):
+    factory, article_id, _ = env
+    use_provider(FakeProvider())
+
+    def boom(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("deep_tracker.api.investigations.draft_issue", boom)
+    r = TestClient(app).post(
+        f"/api/articles/{article_id}/investigations", json={"instruction": "x"}
+    )
+    assert r.json()["status"] == "failed"
+    assert "db down" in r.json()["error"]
+    assert registry.acquire() is not None  # 枠が解放されている
+    registry._active = None
