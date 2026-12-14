@@ -1,3 +1,4 @@
+import re
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
@@ -117,6 +118,30 @@ class RecommendSettings(_Section):
     min_score: int = Field(60, ge=0, le=100)
 
 
+_REPOSITORY_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+class InvestigationSettings(_Section):
+    # 調査指示（記事の調査依頼issueの作成）を有効にするか。調査先リポジトリを決めて有効化する
+    enabled: bool = False
+    # issueを作成するリポジトリ（owner/name）。enabled: true のとき必須
+    repository: str | None = None
+    # 作成するissueに付けるラベル名
+    labels: list[str] = []
+    # gh CLI の実行パス。launchd では PATH が限られるため、絶対パスの指定を推奨
+    github_command: str = Field("gh", min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_repository(self) -> "InvestigationSettings":
+        if self.repository is not None and not _REPOSITORY_PATTERN.match(self.repository):
+            raise ValueError("investigation.repository は owner/name 形式で指定してください")
+        if self.enabled and self.repository is None:
+            raise ValueError(
+                "investigation.enabled が true の場合は investigation.repository が必要です"
+            )
+        return self
+
+
 class FeedSettings(_Section):
     fetch_interval_minutes: int = Field(60, ge=1)
 
@@ -135,3 +160,4 @@ class Settings(_Section):
     ai: AISettings = AISettings()
     translation: TranslationSettings = TranslationSettings()
     recommend: RecommendSettings = RecommendSettings()
+    investigation: InvestigationSettings = InvestigationSettings()

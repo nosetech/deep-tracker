@@ -27,6 +27,7 @@ from deep_tracker.api.deps import _session_factory
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     from deep_tracker.ai import create_provider
     from deep_tracker.config import get_settings
+    from deep_tracker.investigation import recover_interrupted_investigations
     from deep_tracker.jobs.ai_jobs import AIJobRunner, recover_interrupted_jobs
     from deep_tracker.recommend.service import JOB_KIND as RECOMMEND_JOB
     from deep_tracker.recommend.service import make_score_handler
@@ -40,6 +41,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # 前回の終了時に実行中だったジョブは再開できないため、失敗として整理する
     with factory() as session:
         recover_interrupted_jobs(session)
+        recover_interrupted_investigations(session)
     runner = AIJobRunner(
         factory,
         create_provider(settings.ai),

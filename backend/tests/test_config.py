@@ -246,3 +246,45 @@ def test_launch_settings_fails_when_both_ips_given(monkeypatch, tmp_path, capsys
     finally:
         loader.get_settings.cache_clear()
     assert "同時に指定できません" in capsys.readouterr().err
+
+
+def test_investigation_defaults_and_override(tmp_path):
+    i = load_settings(write(tmp_path, "")).investigation
+    assert (i.enabled, i.repository, i.labels, i.github_command) == (False, None, [], "gh")
+    assert load_settings(EXAMPLE).investigation == i
+    i = load_settings(
+        write(
+            tmp_path,
+            "investigation: {enabled: true, repository: nosetech/research.repo,"
+            " labels: [research, ai], github_command: /opt/homebrew/bin/gh}\n",
+        )
+    ).investigation
+    assert (i.enabled, i.repository, i.labels, i.github_command) == (
+        True,
+        "nosetech/research.repo",
+        ["research", "ai"],
+        "/opt/homebrew/bin/gh",
+    )
+    # 無効のままリポジトリだけ指定してもよい
+    assert (
+        load_settings(write(tmp_path, "investigation: {repository: a/b}\n")).investigation.enabled
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    "text, key",
+    [
+        ("investigation: {enabled: true}", "investigation.repository"),
+        ("investigation: {enabled: true, repository: ''}", "investigation.repository"),
+        ("investigation: {repository: nosetech}", "investigation.repository"),
+        ("investigation: {repository: a/b/c}", "investigation.repository"),
+        ("investigation: {repository: 'a b/c'}", "investigation.repository"),
+        ("investigation: {github_command: ''}", "investigation.github_command"),
+        ("investigation: {token: x}", "investigation.token"),
+    ],
+)
+def test_investigation_invalid(tmp_path, text, key):
+    with pytest.raises(ConfigError) as e:
+        load_settings(write(tmp_path, text))
+    assert key in str(e.value)
