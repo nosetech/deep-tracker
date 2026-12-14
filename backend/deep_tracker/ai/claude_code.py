@@ -36,7 +36,7 @@ def _terminate_group(proc: subprocess.Popen, grace: float = _KILL_GRACE) -> None
     """自分が起動したプロセスグループ（孫を含む）を SIGTERM → 猶予後 SIGKILL で終了する。"""
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     try:
         proc.wait(timeout=grace)
@@ -45,9 +45,12 @@ def _terminate_group(proc: subprocess.Popen, grace: float = _KILL_GRACE) -> None
     # リーダーが終了していても孫が残りうるため、グループへ常に SIGKILL を送る
     try:
         os.killpg(proc.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     proc.wait()
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            stream.close()
 
 
 def parse_reset_text(message: str) -> str | None:
