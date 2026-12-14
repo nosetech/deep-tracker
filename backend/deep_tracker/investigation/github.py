@@ -27,11 +27,11 @@ class IssueRef:
 
 def _classify_failure(stderr: str) -> str:
     low = stderr.lower()
-    if "gh auth login" in low or "not logged in" in low or "authentication" in low:
+    if "gh auth login" in low or "not logged in" in low:
         return "gh が未ログインです。`gh auth login` でログインしてください"
     if "label" in low and ("not found" in low or "could not add" in low):
         return "調査先リポジトリに指定のラベルがありません（ラベルは自動作成しません）"
-    if "could not resolve to a repository" in low or "not found" in low:
+    if "could not resolve to a repository" in low:
         return "調査先リポジトリが見つからないか、アクセス権がありません"
     return ""
 
@@ -71,7 +71,10 @@ def create_issue(
     except FileNotFoundError as e:
         raise GitHubIssueError(f"gh コマンドが見つかりません（{command}）") from e
     except subprocess.TimeoutExpired as e:
-        raise GitHubIssueError(f"{GH_TIMEOUT_SECONDS}秒でタイムアウトしました") from e
+        raise GitHubIssueError(
+            f"{GH_TIMEOUT_SECONDS}秒でタイムアウトしました。"
+            "issueが作成済みか GitHub 上で確認してください（作成済みなら再承認しないでください）"
+        ) from e
     if proc.returncode != 0:
         stderr = (proc.stderr or "").strip()
         hint = _classify_failure(stderr)

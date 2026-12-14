@@ -414,7 +414,7 @@ def test_approve_failed_without_draft_rejected(env):
         (FakeGh(returncode=1, stderr="GraphQL: Could not resolve to a Repository"), "見つからない"),
         (FakeGh(returncode=1, stderr="could not add label: 'x' not found"), "ラベル"),
         (FakeGh(stdout="unexpected"), "URLを取得できません"),
-        (FakeGh(exc=subprocess.TimeoutExpired("gh", 60)), "タイムアウト"),
+        (FakeGh(exc=subprocess.TimeoutExpired("gh", 60)), "GitHub 上で確認"),
     ],
 )
 def test_approve_failure_then_reapprove(env, gh, expected):
@@ -455,6 +455,30 @@ def test_approve_validation(env, payload):
     assert gh.calls == []
 
 
-def test_approve_not_found_and_disabled(env, monkeypatch):
+def test_approve_not_found(env):
     use_gh(FakeGh())
     assert TestClient(app).post("/api/investigations/999/approve", json=APPROVE).status_code == 404
+
+
+def test_approve_disabled(env, tmp_path, monkeypatch):
+    factory, article_id, _ = env
+    cfg = tmp_path / "off.yaml"
+    cfg.write_text(f"db: {{path: {tmp_path / 'test.db'}}}\n", encoding="utf-8")
+    monkeypatch.setattr("deep_tracker.api.investigations.get_settings", lambda: load_settings(cfg))
+    gh = FakeGh()
+    use_gh(gh)
+    inv_id = drafted(factory, article_id)
+    assert (
+        TestClient(app).post(f"/api/investigations/{inv_id}/approve", json=APPROVE).status_code
+        == 409
+    )
+    assert gh.calls == []
+
+
+def test_approve_unexpected_error_marks_failed(env):
+    factory, article_id, _ = env
+    use_gh(FakeGh(exc=RuntimeError("boom")))
+    inv_id = drafted(factory, article_id)
+    out = TestClient(app).post(f"/api/investigations/{inv_id}/approve", json=APPROVE).json()
+    assert out["status"] == "failed"
+    assert "boom" in out["error"]
