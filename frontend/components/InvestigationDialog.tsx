@@ -6,7 +6,7 @@ import {
   useId,
   useRef,
   useState,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { ApiError, api } from "@/lib/api/client";
@@ -571,7 +571,7 @@ function DialogView(p: ViewProps) {
   }, []);
 
   // Tab でダイアログの外へ出ないようにする
-  const trapTab = (e: KeyboardEvent<HTMLDivElement>) => {
+  const trapTab = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Tab" || !dialogRef.current) return;
     const items = Array.from(
       dialogRef.current.querySelectorAll<HTMLElement>(
