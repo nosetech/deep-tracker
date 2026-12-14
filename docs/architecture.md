@@ -123,6 +123,7 @@
 | --- | --- |
 | `POST /api/articles/{id}/investigations` | body `{"instruction": "..."}`（前後の空白を除き、空・4000文字超は422）。`investigation.enabled` が false なら 409。行を `drafting` で作り、完了まで待って結果の行を返す |
 | `POST /api/investigations/{id}/cancel` | 計画作成中なら中断し、`cancelled` になった行を返す。実行中でなければ 409 |
+| `POST /api/investigations/{id}/approve` | body `{"title": "...", "body": "..."}`（ユーザーが修正した最終内容。title は1行256文字以内、body は空不可・60000文字以内。違反は422）。`drafted`、または案が残り `issue_url` が無い `failed` のみ受け付け、それ以外は 409。`creating` へ原子的に更新（`WHERE`付きUPDATE）してから `gh issue create --repo <repository> --title ... --body-file -`（本文は標準入力、`shell=True` 不使用、`labels` は `--label`）を実行し、成功で `created`＋`issue_number`＋`issue_url`、失敗で `failed`＋`error`。本文末尾に記事URLの一行を付ける（`investigation/github.py`） |
 | `GET /api/articles/{id}/investigations` | 記事ごとの履歴（新しい順） |
 | `GET /api/investigations/{id}` | 1件の取得 |
 | `DELETE /api/investigations/{id}` | `drafted` / `failed` / `cancelled` のみ削除可（案の破棄・整理）。`created`・実行中は 409 |
@@ -367,7 +368,7 @@ API:
 
 - `drafting`（計画作成中）→ `drafted`（案ができ承認待ち）→ `creating`（issue作成中）→ `created`（作成済み）
 - どの途中からも失敗すれば `failed`（理由は `error`）、ユーザーが取りやめれば `cancelled`。`drafted` から「計画を作り直す」と `drafting` に戻る。
-- 起動時に `drafting` / `creating` のまま残った行は `failed`（「アプリの再起動により中断されました」）に整理する（`recover_interrupted_investigations`。`ai_jobs` の `recover_interrupted_jobs` と同方針）。
+- 起動時に `drafting` / `creating` のまま残った行は `failed`（「アプリの再起動により中断されました」）に整理する（`creating` だったものは「issueが作成済みか GitHub 上で確認してください」と案内。`recover_interrupted_investigations`。`ai_jobs` の `recover_interrupted_jobs` と同方針）。
 
 issue作成方式: 設定にトークンは持たず、**`gh` CLI（ユーザーのログイン済み認証）**で作成する（認証情報をアプリの設定ファイルに置かないため）。実行パスは `investigation.github_command`、投稿先は `investigation.repository`（`owner/name`）、付与するラベルは `investigation.labels`。`enabled` の既定は false で、true のときは `repository` が必須（形式も検証し、不正なら起動時にエラー）。調査先が公開リポジトリだと記事の要約や指示が公開される（[setup.md](./setup.md)）。AI呼び出しは #180・#181、issue作成は #182 で実装する。
 

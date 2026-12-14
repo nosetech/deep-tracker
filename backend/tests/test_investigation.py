@@ -101,8 +101,9 @@ def test_recover_interrupted(session):
     failed = add(session, article, STATUS_FAILED, error="元の理由")
     assert recover_interrupted_investigations(session) == 2
     session.expire_all()
-    for inv in (drafting, creating):
-        assert (inv.status, inv.error) == (STATUS_FAILED, INTERRUPTED_ERROR)
+    assert (drafting.status, drafting.error) == (STATUS_FAILED, INTERRUPTED_ERROR)
+    assert creating.status == STATUS_FAILED
+    assert "GitHub 上で確認" in creating.error
     assert [i.status for i in others] == [STATUS_DRAFTED, STATUS_CREATED, STATUS_CANCELLED]
     assert failed.error == "元の理由"
     assert recover_interrupted_investigations(session) == 0

@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import subprocess
 from datetime import datetime
 from typing import Annotated
 
@@ -23,11 +24,14 @@ from deep_tracker.db import Article, Investigation, make_session_factory
 from deep_tracker.db.models import utcnow
 from deep_tracker.investigation import (
     STATUS_CANCELLED,
+    STATUS_CREATED,
+    STATUS_CREATING,
     STATUS_DRAFTED,
     STATUS_DRAFTING,
     STATUS_FAILED,
 )
 from deep_tracker.investigation.draft import ActiveDraft, draft_issue, registry
+from deep_tracker.investigation.github import GitHubIssueError, Runner, create_issue
 from deep_tracker.jobs.ai_jobs import RATE_LIMIT_ERROR_PREFIX
 
 logger = logging.getLogger("deep_tracker.investigation")
@@ -38,6 +42,9 @@ SessionDep = Annotated[Session, Depends(get_session)]
 ProviderDep = Annotated[AIProvider, Depends(get_ai_provider)]
 
 MAX_INSTRUCTION_CHARS = 4000
+MAX_ISSUE_TITLE_CHARS = 256
+# GitHub の本文上限（65536）に、末尾の出典行の分の余裕を持たせる
+MAX_ISSUE_BODY_CHARS = 60000
 # 切断の確認間隔（秒）
 DISCONNECT_POLL_SECONDS = 0.5
 # cancel API が、中断の完了を待つ最大秒数
@@ -54,6 +61,37 @@ class InvestigationIn(BaseModel):
         if not v:
             raise ValueError("調査内容を入力してください")
         return v
+
+
+class ApproveIn(BaseModel):
+    title: str = Field(max_length=MAX_ISSUE_TITLE_CHARS * 4)
+    body: str = Field(max_length=MAX_ISSUE_BODY_CHARS)
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("タイトルを入力してください")
+        if len(v) > MAX_ISSUE_TITLE_CHARS:
+            raise ValueError(f"タイトルは{MAX_ISSUE_TITLE_CHARS}文字以内にしてください")
+        return v
+
+    @field_validator("body")
+    @classmethod
+    def _body(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("本文を入力してください")
+        return v
+
+
+def get_gh_runner() -> Runner:
+    """gh の実行関数。テストで差し替える。"""
+    return subprocess.run
+
+
+GhRunnerDep = Annotated[Runner, Depends(get_gh_runner)]
 
 
 class InvestigationOut(BaseModel):
@@ -193,6 +231,61 @@ def cancel_investigation(investigation_id: int, session: SessionDep) -> Investig
         raise HTTPException(status_code=504, detail="中断の完了を確認できませんでした")
     session.expire_all()
     return to_out(_get(session, investigation_id))
+
+
+@router.post("/investigations/{investigation_id}/approve", response_model=InvestigationOut)
+def approve_investigation(
+    investigation_id: int, body: ApproveIn, session: SessionDep, runner: GhRunnerDep
+) -> InvestigationOut:
+    """案（ユーザーが修正した内容）で、調査先リポジトリにissueを作成する。"""
+    settings = get_settings().investigation
+    if not settings.enabled:
+        raise HTTPException(status_code=409, detail="調査指示は無効です（設定 investigation）")
+    inv = _get(session, investigation_id)
+    # 二重作成を防ぐため、gh の実行前に creating へ原子的に遷移する。
+    # 承認できるのは drafted と、案が残っていて issue 未作成の failed（再承認）
+    claimed = session.execute(
+        update(Investigation)
+        .where(
+            Investigation.id == investigation_id,
+            Investigation.issue_url.is_(None),
+            (Investigation.status == STATUS_DRAFTED)
+            | ((Investigation.status == STATUS_FAILED) & Investigation.draft_title.is_not(None)),
+        )
+        .values(
+            status=STATUS_CREATING,
+            draft_title=body.title,
+            draft_body=body.body,
+            error=None,
+            updated_at=utcnow(),
+        )
+    )
+    session.commit()
+    if claimed.rowcount != 1:
+        raise HTTPException(status_code=409, detail="承認できる状態ではありません")
+    session.refresh(inv)
+
+    article = session.get(Article, inv.article_id)
+    issue_body = body.body
+    if article is not None:
+        issue_body += f"\n\n---\nDeep Tracker の記事から作成: {article.url}"
+    try:
+        ref = create_issue(settings, body.title, issue_body, runner)
+    except GitHubIssueError as e:
+        inv.status = STATUS_FAILED
+        inv.error = str(e)
+    except Exception as e:  # noqa: BLE001 - creating のまま残さない
+        logger.exception("調査issueの作成で予期しないエラー (id=%s)", investigation_id)
+        inv.status = STATUS_FAILED
+        inv.error = f"{type(e).__name__}: {e}"
+    else:
+        inv.status = STATUS_CREATED
+        inv.issue_number = ref.number
+        inv.issue_url = ref.url
+        inv.error = None
+    inv.updated_at = utcnow()
+    session.commit()
+    return to_out(inv)
 
 
 @router.get("/articles/{article_id}/investigations", response_model=list[InvestigationOut])
