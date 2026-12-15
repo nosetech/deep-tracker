@@ -17,6 +17,9 @@ class PublicConfig(BaseModel):
     summary_interval: str
     slack_enabled: bool
     feed_fetch_interval_minutes: int
+    # 調査指示（#183）。無効のとき、または投稿先が未設定のときは UI で案内する
+    investigation_enabled: bool
+    investigation_repository: str | None
 
 
 def app_version() -> str:
@@ -36,4 +39,6 @@ def get_config() -> PublicConfig:
         summary_interval=s.summary.interval.value,
         slack_enabled=s.slack.enabled,
         feed_fetch_interval_minutes=s.feed.fetch_interval_minutes,
+        investigation_enabled=s.investigation.enabled,
+        investigation_repository=s.investigation.repository,
     )

@@ -293,3 +293,15 @@ def test_investigation_invalid(tmp_path, text, key):
     with pytest.raises(ConfigError) as e:
         load_settings(write(tmp_path, text))
     assert key in str(e.value)
+
+
+def test_config_api_exposes_investigation(monkeypatch, tmp_path):
+    p = write(tmp_path, "investigation: {enabled: true, repository: owner/repo}")
+    monkeypatch.setenv(loader.CONFIG_ENV, str(p))
+    loader.get_settings.cache_clear()
+    try:
+        body = TestClient(app).get("/api/config").json()
+    finally:
+        loader.get_settings.cache_clear()
+    assert body["investigation_enabled"] is True
+    assert body["investigation_repository"] == "owner/repo"

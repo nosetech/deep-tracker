@@ -16,6 +16,7 @@ from deep_tracker.api.articles import (
     ArticleNeighbor,
     ArticleSummary,
     FilterDep,
+    investigation_info,
     summary_fields,
 )
 from deep_tracker.api.deps import get_session
@@ -142,9 +143,12 @@ def list_recommendations(
         .offset(offset)
     ).all()
     current_hash = current_context_hash(session) if rows else None
+    counts, issues = investigation_info(session, [a.id for a, _, _ in rows])
     items = [
         RecommendedArticle(
             **summary_fields(a, feed_name),
+            investigation_count=counts.get(a.id, 0),
+            investigation_issues=issues.get(a.id, []),
             score=rec.score,
             reason=rec.reason,
             scored_at=rec.scored_at,
