@@ -38,6 +38,7 @@ cp config/config.yaml.example config/config.yaml
 | `ai.command` | Claude Code CLI の絶対パス（`which claude`）。launchd 経由では PATH が限られるため推奨 |
 | `translation.enabled` / `translation.max_per_fetch` | 日本語以外の新着記事を取得時にAIで日本語へ自動翻訳するか（既定 `true`）と、1回の取得で自動翻訳する件数の上限（既定20）。`false` でも記事詳細の「日本語に翻訳」から手動で翻訳できます |
 | `recommend.*` | おすすめ（記事のAI採点）の有効/無効（既定 `true`）、採点対象の期間（`window_days`、既定14日）、1回の取得後に自動採点する件数の上限（`max_per_fetch`、既定50）、1回のAI呼び出しで採点する記事数（`batch_size`、既定10）、おすすめとして表示するスコアの下限（`min_score`、既定60）。変更はアプリの再起動で反映されます |
+| `investigation.*` | 調査指示（記事の調査をAIがGitHub issueの案にし、承認後に作成する機能）の有効/無効（`enabled`、既定 `false`）、issueを作成するリポジトリ（`repository`、`owner/name` 形式。`enabled: true` のとき必須）、付与するラベル（`labels`）、`gh` CLI の実行パス（`github_command`）。issueは `gh auth login` 済みの認証で作成するため、事前にログインしておくこと。**`repository` が公開リポジトリだと記事の要約や指示が公開されるため、非公開リポジトリを推奨**。変更はアプリの再起動で反映されます |
 
 ### 画面の公開先IP・プロセス名（`.env`）
 
