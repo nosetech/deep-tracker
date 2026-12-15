@@ -8,6 +8,11 @@ import { ScoreBadgeSmall } from "@/components/ScoreBadge";
 import { useToast } from "@/components/Toast";
 import { ApiErrorPanel, LoadingSkeleton } from "@/components/states";
 import { TranslatedBadge } from "@/components/Translation";
+import { useInvestigationDialog } from "@/components/InvestigationDialog";
+import {
+  InvestigateButtons,
+  InvestigationBadge,
+} from "@/components/InvestigationHistory";
 import { api } from "@/lib/api/client";
 import type { ArticleListItem, Feed, FeedGroup } from "@/lib/api/types";
 import {
@@ -232,6 +237,36 @@ export default function ArticlesPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load, restored]);
+
+  // 調査指示が増減したら、表示中の記事のバッジ（件数・issue）だけを取り直す。一覧は組み直さない
+  const itemsCount = useRef(0);
+  useEffect(() => {
+    itemsCount.current = items.length;
+  }, [items.length]);
+  const refreshInvestigations = useCallback(async () => {
+    try {
+      const list = await api.listArticles({
+        ...buildQuery(filter),
+        per_page: Math.min(Math.max(itemsCount.current, PER_PAGE), 100),
+      });
+      const fresh = new Map(list.items.map((x) => [x.id, x]));
+      setItems((cur) =>
+        cur.map((x) => {
+          const f = fresh.get(x.id);
+          return f
+            ? {
+                ...x,
+                investigation_count: f.investigation_count,
+                investigation_issues: f.investigation_issues,
+              }
+            : x;
+        }),
+      );
+    } catch {
+      // バッジが古いだけなので、失敗は表示しない
+    }
+  }, [filter]);
+  const inv = useInvestigationDialog(refreshInvestigations);
 
   // 未読のみ表示中は既読にした記事を、マーク済みのみ表示中はマークを外した記事を一覧から外す
   const filtered = filter.unreadOnly || filter.markedOnly;
@@ -639,6 +674,7 @@ export default function ArticlesPage() {
                         />
                       )}
                       {a.translated_at && <TranslatedBadge />}
+                      <InvestigationBadge issues={a.investigation_issues} />
                     </span>
                     {a.excerpt && (
                       <span className="art-excerpt">
@@ -647,16 +683,27 @@ export default function ArticlesPage() {
                     )}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  className={`art-mark${a.is_marked ? " is-on" : ""}`}
-                  aria-pressed={a.is_marked}
-                  aria-label={a.is_marked ? "マークを外す" : "マークする"}
-                  title={a.is_marked ? "マークを外す" : "マークする"}
-                  onClick={() => void toggleMark(a)}
-                >
-                  <BookmarkIcon filled={a.is_marked} />
-                </button>
+                <div className="art-icons">
+                  <button
+                    type="button"
+                    className={`art-mark${a.is_marked ? " is-on" : ""}`}
+                    aria-pressed={a.is_marked}
+                    aria-label={a.is_marked ? "マークを外す" : "マークする"}
+                    title={a.is_marked ? "マークを外す" : "マークする"}
+                    onClick={() => void toggleMark(a)}
+                  >
+                    <BookmarkIcon filled={a.is_marked} />
+                  </button>
+                  <InvestigateButtons
+                    onClick={() =>
+                      inv.open({
+                        id: a.id,
+                        title: a.title_ja ?? a.title,
+                        feedName: a.feed_name,
+                      })
+                    }
+                  />
+                </div>
                 <button
                   type="button"
                   className="art-toggle"
@@ -703,6 +750,7 @@ export default function ArticlesPage() {
           </button>
         </div>
       )}
+      {inv.dialog}
     </div>
   );
 }

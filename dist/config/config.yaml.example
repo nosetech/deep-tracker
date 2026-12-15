@@ -42,3 +42,8 @@ recommend: # おすすめ（興味情報とフィードバックをもとに記�
   max_per_fetch: 50 # 1回の取得処理（定期取得バッチ・今すぐ取得の1回分）の後に自動採点する件数の上限（全フィード合計・新しい順）。既存スコアは自動では上書きしない
   batch_size: 10 # 1回のAI呼び出しで採点する記事数（1〜50）
   min_score: 60 # おすすめとして表示するスコアの下限（0〜100。画面のフィルタで変更可）
+investigation: # 調査指示（記事の調査をAIがGitHub issueの案にし、承認後に作成する）
+  enabled: false # 調査先リポジトリを決めたら true にする
+  # repository: owner/name # issueを作成するリポジトリ（enabled: true のとき必須）。公開リポジトリだと記事の要約や指示が公開される
+  labels: [] # 作成するissueに付けるラベル名のリスト
+  # github_command: /opt/homebrew/bin/gh # gh CLI の実行パス。未指定なら PATH 上の gh。launchd では PATH が限られるため絶対パス（`which gh`）を推奨

@@ -4,6 +4,11 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SHELL_REFRESH_EVENT } from "@/components/AppShell";
 import { BookmarkIcon } from "@/components/BookmarkIcon";
+import { useInvestigationDialog } from "@/components/InvestigationDialog";
+import {
+  InvestigateButtons,
+  InvestigationBadge,
+} from "@/components/InvestigationHistory";
 import { ClockIcon, ScoreBadgeLarge } from "@/components/ScoreBadge";
 import { useToast } from "@/components/Toast";
 import { ApiErrorPanel, ErrorPanel } from "@/components/states";
@@ -339,6 +344,37 @@ export default function RecommendPage() {
   );
   const fetched = filter?.hideRead ? visible.length : items.length;
   const rest = Math.max(0, total - fetched);
+
+  // 調査指示が増減したら、表示中の記事のバッジ（件数・issue）だけを取り直す。一覧は組み直さない
+  const fetchedCount = useRef(0);
+  useEffect(() => {
+    fetchedCount.current = items.length;
+  }, [items.length]);
+  const refreshInvestigations = useCallback(async () => {
+    if (!filter || !status) return;
+    try {
+      const list = await api.listRecommendations({
+        ...buildRecQuery(filter, status.window_days),
+        limit: Math.min(100, Math.max(REC_PAGE, fetchedCount.current)),
+      });
+      const fresh = new Map(list.items.map((x) => [x.id, x]));
+      setItems((cur) =>
+        cur.map((x) => {
+          const f = fresh.get(x.id);
+          return f
+            ? {
+                ...x,
+                investigation_count: f.investigation_count,
+                investigation_issues: f.investigation_issues,
+              }
+            : x;
+        }),
+      );
+    } catch {
+      // バッジが古いだけなので、失敗は表示しない
+    }
+  }, [filter, status]);
+  const inv = useInvestigationDialog(refreshInvestigations);
 
   const loadMore = async () => {
     if (!filter || !status) return;
@@ -750,22 +786,34 @@ export default function RecommendPage() {
                       {formatShort(a.published_at)}
                     </span>
                   )}
+                  <InvestigationBadge issues={a.investigation_issues} />
                 </span>
                 <span className="rec-reason" title={a.reason}>
                   {a.reason}
                 </span>
               </span>
             </button>
-            <button
-              type="button"
-              className={`art-mark${a.is_marked ? " is-on" : ""}`}
-              aria-pressed={a.is_marked}
-              aria-label={a.is_marked ? "マークを外す" : "マークする"}
-              title={a.is_marked ? "マークを外す" : "マークする"}
-              onClick={() => void toggleMark(a)}
-            >
-              <BookmarkIcon filled={a.is_marked} />
-            </button>
+            <div className="art-icons">
+              <button
+                type="button"
+                className={`art-mark${a.is_marked ? " is-on" : ""}`}
+                aria-pressed={a.is_marked}
+                aria-label={a.is_marked ? "マークを外す" : "マークする"}
+                title={a.is_marked ? "マークを外す" : "マークする"}
+                onClick={() => void toggleMark(a)}
+              >
+                <BookmarkIcon filled={a.is_marked} />
+              </button>
+              <InvestigateButtons
+                onClick={() =>
+                  inv.open({
+                    id: a.id,
+                    title: a.title_ja ?? a.title,
+                    feedName: a.feed_name,
+                  })
+                }
+              />
+            </div>
             <button
               type="button"
               className="art-toggle"
@@ -810,6 +858,7 @@ export default function RecommendPage() {
           </button>
         </div>
       )}
+      {inv.dialog}
     </div>
   );
 }

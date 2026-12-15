@@ -42,6 +42,7 @@ frontend（`frontend/` で実行。npm）:
   - `project/feature/issue-127-summary-group.dc.html`: サマリ用グループの管理UI（購読フィード画面）とサマリ画面のグループ切り替え（#127）の作業用デザイン。`issue-152-recommend.dc.html` を複製してサマリ用グループのUIを追加したもの（マスターへのマージは未実施）
   - `project/feature/issue-172-recommend-badge.dc.html`: ナビの「おすすめ」の未読件数バッジ（#172）の作業用デザイン。`issue-127-summary-group.dc.html` を複製してバッジ・ドットを追加したもの（マスターへのマージは未実施）
   - `project/feature/issue-129-summary-prompt.dc.html`: サマリ作成プロンプトの編集・履歴・差分の画面（#129）の作業用デザイン。`issue-172-recommend-badge.dc.html` を複製して「サマリのプロンプト」画面とサマリ画面の「プロンプト設定」ボタンを追加したもの（マスターへのマージは未実施）
+  - `project/feature/issue-178-investigation.dc.html`: 調査指示のボタン・ダイアログ（全状態）・記事一覧のissueバッジ・記事詳細の調査履歴（#178）の作業用デザイン。`issue-129-summary-prompt.dc.html` を複製して調査指示のUIを追加したもの（マスターへのマージは未実施）
   - `project/Deep Tracker Icons.dc.html`: アイコン
   - `project/support.js` / `project/compat.json`: 共通スクリプト・互換設定
   - `index.html`、`artifact-type/` と `SKILL.md` は Artifact の仕組み側のファイルでデザインではない。読まない。

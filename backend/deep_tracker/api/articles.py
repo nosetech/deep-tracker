@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from deep_tracker.api.deps import get_session
 from deep_tracker.api.feedbacks import Feedback, current_feedback
-from deep_tracker.db import AiJob, Article, ArticleRecommendation, Feed
+from deep_tracker.db import AiJob, Article, ArticleRecommendation, Feed, Investigation
 from deep_tracker.db.models import utcnow
 from deep_tracker.jobs.ai_jobs import is_rate_limited
 from deep_tracker.recommend import current_context_hash
@@ -107,6 +107,13 @@ def recommendation_of(
     )
 
 
+class InvestigationIssue(BaseModel):
+    """調査指示から作成済みのGitHub issue。"""
+
+    number: int
+    url: str
+
+
 class ArticleSummary(BaseModel):
     """記事一覧・おすすめ一覧で共通の記事の概要。"""
 
@@ -125,6 +132,10 @@ class ArticleSummary(BaseModel):
     # ja / other。保存時に未判定の記事（翻訳機能の追加前の記事）はその場で判定する
     language: str
     translated_at: datetime | None
+    # この記事への調査指示の件数（失敗・キャンセルを含む）
+    investigation_count: int = 0
+    # 作成済みのissue（古い順）
+    investigation_issues: list[InvestigationIssue] = []
 
 
 class ArticleListItem(ArticleSummary):
@@ -270,6 +281,33 @@ def _get_article(session: Session, article_id: int) -> Article:
     return article
 
 
+def investigation_info(
+    session: Session, article_ids: list[int]
+) -> tuple[dict[int, int], dict[int, list[InvestigationIssue]]]:
+    """記事ごとの調査指示の件数と作成済みissue。N+1にならないよう2クエリでまとめて取る。"""
+    if not article_ids:
+        return {}, {}
+    counts = dict(
+        session.execute(
+            select(Investigation.article_id, func.count())
+            .where(Investigation.article_id.in_(article_ids))
+            .group_by(Investigation.article_id)
+        ).all()
+    )
+    issues: dict[int, list[InvestigationIssue]] = {}
+    for article_id, number, url in session.execute(
+        select(Investigation.article_id, Investigation.issue_number, Investigation.issue_url)
+        .where(
+            Investigation.article_id.in_(article_ids),
+            Investigation.issue_number.is_not(None),
+            Investigation.issue_url.is_not(None),
+        )
+        .order_by(Investigation.id)
+    ):
+        issues.setdefault(article_id, []).append(InvestigationIssue(number=number, url=url))
+    return counts, issues
+
+
 @router.get("/articles", response_model=ArticleList)
 def list_articles(
     session: SessionDep,
@@ -289,9 +327,13 @@ def list_articles(
         .offset((page - 1) * per_page)
     ).all()
     current_hash = current_context_hash(session) if any(r for _, _, r in rows) else None
+    counts, issues = investigation_info(session, [a.id for a, _, _ in rows])
     items = [
         ArticleListItem(
-            **summary_fields(a, feed_name), recommendation=recommendation_of(rec, current_hash)
+            **summary_fields(a, feed_name),
+            recommendation=recommendation_of(rec, current_hash),
+            investigation_count=counts.get(a.id, 0),
+            investigation_issues=issues.get(a.id, []),
         )
         for a, feed_name, rec in rows
     ]

@@ -80,6 +80,36 @@ export type ArticleListItem = {
   translated_at: string | null;
   /** おすすめのスコア。未採点は null */
   recommendation: Recommendation | null;
+  /** この記事への調査指示の件数（失敗・キャンセルを含む） */
+  investigation_count: number;
+  /** 作成済みのissue（古い順） */
+  investigation_issues: InvestigationIssue[];
+};
+
+/** 調査指示から作成済みのGitHub issue */
+export type InvestigationIssue = {
+  number: number;
+  url: string;
+};
+
+export type InvestigationStatus =
+  "drafting" | "drafted" | "creating" | "created" | "failed" | "cancelled";
+
+/** 記事への調査指示（AIが作ったissueの案と、作成したissue） */
+export type Investigation = {
+  id: number;
+  article_id: number;
+  instruction: string;
+  status: InvestigationStatus;
+  draft_title: string | null;
+  draft_body: string | null;
+  issue_number: number | null;
+  issue_url: string | null;
+  error: string | null;
+  /** 利用制限で失敗した */
+  rate_limited: boolean;
+  created_at: string;
+  updated_at: string;
 };
 
 /** 記事の最新の翻訳ジョブ */
@@ -232,6 +262,10 @@ export type GenerationState = {
 export type AppConfig = {
   instance: string;
   version: string;
+  /** 調査指示が有効か（設定 investigation.enabled） */
+  investigation_enabled: boolean;
+  /** 調査指示の投稿先（owner/name）。未設定は null */
+  investigation_repository: string | null;
 };
 
 export type SummaryConfig = {

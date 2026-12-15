@@ -1,3 +1,5 @@
+import threading
+
 from deep_tracker.ai.base import AIError, AIProvider, AIResult
 from deep_tracker.ai.claude_code import ClaudeCodeCLIProvider
 from deep_tracker.config.dev import is_dev_mode
@@ -8,7 +10,12 @@ class DevModeProvider(AIProvider):
     """動作確認用インスタンス向け。サブスクリプションを消費しないよう、常に拒否する。"""
 
     def generate(
-        self, prompt: str, *, system_prompt: str | None = None, input_text: str | None = None
+        self,
+        prompt: str,
+        *,
+        system_prompt: str | None = None,
+        input_text: str | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> AIResult:
         raise AIError("動作確認用インスタンスではAI呼び出しを実行しません")
 

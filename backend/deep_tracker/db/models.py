@@ -310,6 +310,33 @@ class SummaryPromptVersion(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class Investigation(Base):
+    """記事に対する調査指示。1記事に複数、調査指示1件につき1行。
+
+    AIが調査依頼のGitHub issueの案を作り、承認されたら設定のリポジトリにissueを作成する。
+    記事から派生する記録なので、記事が保存期間で削除されたら一緒に消す。
+    """
+
+    __tablename__ = "investigations"
+    __table_args__ = (Index("ix_investigations_article_id_created_at", "article_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"))
+    # ユーザーが入力した調査内容
+    instruction: Mapped[str] = mapped_column(Text)
+    # drafting / drafted / creating / created / failed / cancelled
+    status: Mapped[str] = mapped_column(String(16), default="drafting", server_default="drafting")
+    # AIが作ったissueの案
+    draft_title: Mapped[str | None] = mapped_column(Text)
+    draft_body: Mapped[str | None] = mapped_column(Text)
+    # 作成後のissue
+    issue_number: Mapped[int | None] = mapped_column(Integer)
+    issue_url: Mapped[str | None] = mapped_column(String(2048))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
 class AiJob(Base):
     __tablename__ = "ai_jobs"
     __table_args__ = (Index("ix_ai_jobs_status_created_at", "status", "created_at"),)

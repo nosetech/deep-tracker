@@ -6,6 +6,7 @@
 - このプロンプト送信後に、設定画面の削除とテーマ切り替えボタンの追加を依頼している（[design-prompt-ui-diff-remove-settings.md](./design-prompt-ui-diff-remove-settings.md)）。**最新のデザインは両方を反映したもの**。
 - 本プロンプトのうち「(5) 設定」画面とテーマ設定は、差分プロンプトで廃止された。
 - 「(6) 興味情報」画面と記事詳細の「興味あり/なし」ボタンは、後から差分プロンプトで追加した（[design-prompt-ui-diff-interest.md](./design-prompt-ui-diff-interest.md)）。
+- 「調査指示」のボタン・ダイアログ・issueリンク表示（記事一覧のバッジ・記事詳細の履歴）は、後から差分プロンプトで追加した（[design-prompt-ui-diff-investigation.md](./design-prompt-ui-diff-investigation.md)）。
 - 「(7) おすすめ」画面と、記事一覧・記事詳細のスコア表示は、後から差分プロンプトで追加した（[design-prompt-ui-diff-recommend.md](./design-prompt-ui-diff-recommend.md)）。
 
 ---
@@ -44,7 +45,7 @@
 3. 記事詳細
    - タイトル、フィード名、公開日時、本文(取得できた範囲)、元記事を開くリンク。
    - 開いた時点で自動的に既読になる。詳細画面から「未読に戻す」ができる。マークのON/OFFも切り替えられる。
-   - 将来「興味あり/なし」ボタンや調査指示の入力欄を追加できる余白を残す(MVPでは表示しない)。※「興味あり/なし」ボタンは差分プロンプトで追加した（[design-prompt-ui-diff-interest.md](./design-prompt-ui-diff-interest.md)）。調査指示の入力欄は未追加。
+   - 将来「興味あり/なし」ボタンや調査指示の入力欄を追加できる余白を残す(MVPでは表示しない)。※「興味あり/なし」ボタンは差分プロンプトで追加した（[design-prompt-ui-diff-interest.md](./design-prompt-ui-diff-interest.md)）。調査指示のUI（ボタン・ダイアログ・issueリンク表示）は差分プロンプトで追加した（[design-prompt-ui-diff-investigation.md](./design-prompt-ui-diff-investigation.md)）。
 4. 購読フィード管理
    - フィード一覧。表示項目は、名称、URL、最終取得日時、最終取得の成否(エラー時は理由)、取得間隔、記事件数、未読件数、有効/無効。
    - 追加(URL入力)、編集(名称・URL・取得間隔)、削除(確認ダイアログ)、有効/無効の切り替え、「今すぐ取得」、「このフィードをすべて既読にする」ができる。
